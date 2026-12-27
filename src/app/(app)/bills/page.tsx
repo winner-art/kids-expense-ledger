@@ -37,21 +37,49 @@ type BillsResponse = {
   periods: string[];
 };
 
-function StatsCards({ stats, label }: { stats: Stats; label: string }) {
+function StatsCards({
+  stats,
+  label,
+  status,
+  onSelect,
+}: {
+  stats: Stats;
+  label: string;
+  status: string;
+  onSelect: (status: string) => void;
+}) {
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {[
-        { label: `${label}总数`, value: stats.totalCount, sub: formatMoney(stats.totalCents), color: "text-slate-900" },
-        { label: "草稿", value: stats.draftCount, sub: "待提交", color: "text-slate-600" },
-        { label: "已提交", value: stats.submittedCount, sub: "待合并", color: "text-amber-600" },
-        { label: "已合并", value: stats.mergedCount, sub: "已生成合并单", color: "text-emerald-600" },
-      ].map((item) => (
-        <div key={item.label} className="card p-4">
-          <div className="text-xs text-slate-500">{item.label}</div>
-          <div className={`mt-1 text-2xl font-bold ${item.color}`}>{item.value}</div>
-          <div className="mt-0.5 text-xs text-slate-400">{item.sub}</div>
-        </div>
-      ))}
+        { label: `${label}总数`, value: stats.totalCount, sub: formatMoney(stats.totalCents), color: "text-slate-900", filter: "" },
+        { label: "草稿", value: stats.draftCount, sub: "待提交", color: "text-slate-600", filter: "DRAFT" },
+        { label: "已提交", value: stats.submittedCount, sub: "待合并", color: "text-amber-600", filter: "SUBMITTED" },
+        { label: "已合并", value: stats.mergedCount, sub: "已生成合并单", color: "text-emerald-600", filter: "MERGED" },
+      ].map((item) => {
+        const active = status === item.filter;
+        return (
+          <button
+            key={item.label}
+            type="button"
+            onClick={() => onSelect(active ? "" : item.filter)}
+            title={active ? "再次点击取消筛选" : `点击筛选${item.label === `${label}总数` ? "全部状态" : item.label}`}
+            className={`card p-4 text-left transition-all hover:border-brand-300 hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-400 ${
+              active ? "border-brand-400 bg-brand-50/60 ring-1 ring-brand-300" : ""
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs text-slate-500">{item.label}</div>
+              {active && (
+                <span className="rounded-full bg-brand-600 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                  筛选中
+                </span>
+              )}
+            </div>
+            <div className={`mt-1 text-2xl font-bold ${item.color}`}>{item.value}</div>
+            <div className="mt-0.5 text-xs text-slate-400">{item.sub}</div>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -331,7 +359,14 @@ export default function BillsPage() {
         </div>
       )}
 
-      {stats && <StatsCards stats={stats} label={isMine ? "我的" : "他人"} />}
+      {stats && (
+        <StatsCards
+          stats={stats}
+          label={isMine ? "我的" : "他人"}
+          status={status}
+          onSelect={setStatus}
+        />
+      )}
 
       {notice && (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
