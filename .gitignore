@@ -1,0 +1,16 @@
+node_modules
+.next
+.next-old
+.next-iso
+.next-kid
+.next-single
+.next-logo
+out
+.env
+.env.local
+prisma/*.db
+prisma/*.db-journal
+*.log
+.DS_Store
+*.miora
+.workbuddy-ai

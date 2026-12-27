@@ -1,0 +1,61 @@
+// Prisma 数据模型（SQLite）
+// 用于记录单个孩子日常开销。金额统一以「分」为单位的整数存储，界面显示为「元」。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           Int         @id @default(autoincrement())
+  username     String      @unique
+  passwordHash String
+  displayName  String
+  createdAt    DateTime    @default(now())
+  bills        Bill[]
+  merges       BillMerge[]
+}
+
+/// 开销记录：状态 DRAFT(草稿) -> SUBMITTED(已提交) -> MERGED(已合并)
+model Bill {
+  id          Int        @id @default(autoincrement())
+  billNo      String     @unique
+  period      String     // 月份，格式 YYYY-MM
+  category    String     // 开销类别
+  amountCents Int        // 金额（分）
+  remark      String?    // 备注
+  status      String     @default("DRAFT")
+  submittedAt DateTime?
+  mergeId     Int?
+  merge       BillMerge? @relation(fields: [mergeId], references: [id])
+  createdById Int
+  createdBy   User       @relation(fields: [createdById], references: [id])
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([mergeId, id])
+  @@index([period])
+  @@index([status])
+  @@index([createdById, status])
+}
+
+/// 月度开销合并单：按「用户 + 月份」唯一，每个用户每月一张
+model BillMerge {
+  id          Int      @id @default(autoincrement())
+  mergeNo     String   @unique
+  period      String
+  totalCents  Int
+  billCount   Int
+  createdById Int
+  createdBy   User     @relation(fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  bills       Bill[]
+
+  @@unique([createdById, period])
+  @@index([period])
+  @@index([createdById])
+}
