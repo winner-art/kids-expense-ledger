@@ -12,7 +12,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
     && mkdir -p /app/data
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ENV DATABASE_URL="file:/app/data/dev.db"
 RUN npm run build
 
 FROM node:22-slim AS runner
@@ -20,7 +19,6 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
-ENV DATABASE_URL="file:/app/data/dev.db"
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /app/data

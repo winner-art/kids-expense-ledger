@@ -6,7 +6,7 @@
 
 - Next.js 15（App Router）+ React 19 + TypeScript
 - Tailwind CSS 3
-- Prisma 6 + SQLite（本地文件数据库，无需额外安装数据库服务）
+- Prisma 6 + Supabase PostgreSQL（云端托管数据库，数据跨设备同步）
 - Zod 参数校验、Node.js 原生 `crypto` 密码哈希与签名 Cookie 会话
 
 ## 快速开始
@@ -17,9 +17,10 @@
 # 1. 安装依赖
 npm install
 
-# 2. 配置环境变量（仓库已附带 .env；若丢失可复制 .env.example 为 .env）
-#    DATABASE_URL="file:./dev.db"
+# 2. 配置环境变量（复制 .env.example 为 .env 并填写自己的值）
+#    DATABASE_URL="postgresql://postgres:密码@db.tkrolqqrrkjqpqcqasnf.supabase.co:5432/postgres"
 #    AUTH_SECRET="任意随机字符串"
+#    DATABASE_URL 在 Supabase 控制台 → Project Settings → Database → Connection string（URI）中获取
 
 # 3. 同步数据库结构并写入示例数据
 npm run db:push
@@ -90,7 +91,7 @@ npm run db:reset
 
 ## 数据库结构
 
-SQLite 数据库文件：`prisma/dev.db`。金额统一以 **分（整数）** 存储（`amountCents` / `totalCents`），避免浮点精度误差，界面按元显示。
+数据库为 Supabase PostgreSQL，表结构由 `prisma/schema.prisma` 定义并通过 `npm run db:push` 同步。金额统一以 **分（整数）** 存储（`amountCents` / `totalCents`），避免浮点精度误差，界面按元显示。
 
 ### User（家庭成员用户）
 
@@ -193,6 +194,7 @@ sudo bash deploy/setup.sh kidsledger.com you@example.com
 
 脚本会自动安装 Docker / Nginx / Certbot、生成随机的 `AUTH_SECRET`、构建并启动容器、配置反向代理并申请免费 HTTPS 证书。完成后访问 `https://kidsledger.com` 即可。
 
-- 数据库位于服务器 `./data/dev.db`（由 docker-compose 挂载），备份直接复制该文件即可。
+- 数据库在 Supabase 云端，备份可在 Supabase 控制台使用 Database Backups，或定期在「月度汇总」页导出 CSV。
+- `.env` 中的 `DATABASE_URL` 需填写 Supabase 的 PostgreSQL 连接串（含数据库密码），切勿提交到仓库。
 - 自定义登录密钥在 `.env` 的 `AUTH_SECRET`，首次部署自动生成；容器启动时会执行 `prisma db push`，且仅在用户表为空时写入示例数据。
 - 如不使用一键脚本，可手动执行 `docker compose up -d --build`，再自行配置 Nginx 指向 `127.0.0.1:3000`。

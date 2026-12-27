@@ -6,7 +6,7 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     environment:
-      DATABASE_URL: "file:/app/data/dev.db"
+      DATABASE_URL: "${DATABASE_URL:?请先在 .env 中设置 Supabase PostgreSQL 连接串}"
       AUTH_SECRET: "${AUTH_SECRET:?请先在 .env 中设置 AUTH_SECRET}"
       HTTPS: "${HTTPS:-false}"
     volumes:

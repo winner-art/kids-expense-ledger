@@ -29,7 +29,11 @@ for item in Dockerfile docker-compose.yml package.json package-lock.json \
 done
 
 if [ ! -f "$APP_DIR/.env" ]; then
+  if [ -z "${DATABASE_URL:-}" ]; then
+    read -r -p "请输入 Supabase PostgreSQL 连接串: " DATABASE_URL
+  fi
   {
+    echo "DATABASE_URL=$DATABASE_URL"
     echo "AUTH_SECRET=$(openssl rand -hex 32)"
     echo "HTTPS=true"
   } > "$APP_DIR/.env"

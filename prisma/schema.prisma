@@ -1,4 +1,4 @@
-// Prisma 数据模型（SQLite）
+// Prisma 数据模型（Supabase PostgreSQL）
 // 用于记录单个孩子日常开销。金额统一以「分」为单位的整数存储，界面显示为「元」。
 
 generator client {
@@ -6,7 +6,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
