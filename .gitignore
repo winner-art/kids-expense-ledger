@@ -5,6 +5,7 @@ node_modules
 .next-kid
 .next-single
 .next-logo
+.next-cloud
 out
 .env
 .env.local
