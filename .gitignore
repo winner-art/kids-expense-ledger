@@ -11,6 +11,7 @@ out
 .env.local
 prisma/*.db
 prisma/*.db-journal
+data/
 *.log
 .DS_Store
 *.miora

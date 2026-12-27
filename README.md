@@ -173,5 +173,26 @@ SQLite 数据库文件：`prisma/dev.db`。金额统一以 **分（整数）** �
 │   ├── components/         # AppShell、StatusBadge
 │   └── lib/                # Prisma、鉴权、业务逻辑、格式化、开销类别常量
 ├── .env / .env.example
+├── Dockerfile / docker-compose.yml   # 自有域名部署（Docker）
+├── deploy/setup.sh                   # Ubuntu 云服务器一键部署脚本
+├── deploy/nginx.conf.example         # Nginx 反向代理示例
 └── README.md
 ```
+
+## 自有域名部署（Docker + Nginx + HTTPS）
+
+适合绑定 `https://kidsledger.com` 这类完全干净的自有域名，数据保存在服务器本地并持久化。
+
+1. 注册域名（推荐简短好记的 `kidsledger.com`，备选 `baobaozhangben.com`），并把 `@` 与 `www` 的 A 记录指向你的云服务器公网 IP。
+2. 准备一台 Ubuntu 22.04/24.04 云服务器（开放 80、443 端口），把本项目代码上传到服务器。
+3. 执行一键脚本（域名与证书通知邮箱换成自己的）：
+
+```bash
+sudo bash deploy/setup.sh kidsledger.com you@example.com
+```
+
+脚本会自动安装 Docker / Nginx / Certbot、生成随机的 `AUTH_SECRET`、构建并启动容器、配置反向代理并申请免费 HTTPS 证书。完成后访问 `https://kidsledger.com` 即可。
+
+- 数据库位于服务器 `./data/dev.db`（由 docker-compose 挂载），备份直接复制该文件即可。
+- 自定义登录密钥在 `.env` 的 `AUTH_SECRET`，首次部署自动生成；容器启动时会执行 `prisma db push`，且仅在用户表为空时写入示例数据。
+- 如不使用一键脚本，可手动执行 `docker compose up -d --build`，再自行配置 Nginx 指向 `127.0.0.1:3000`。
