@@ -136,6 +136,8 @@ h2 { font-size: 15px; margin: 24px 0 8px; color: var(--text); }
   font: inherit;
   cursor: pointer;
 }
+a.link { text-decoration: none; }
+a.link:hover { text-decoration: underline; }
 
 .row-actions, .inline-action { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row-actions .btn, .inline-action .btn { min-width: 104px; text-align: center; }

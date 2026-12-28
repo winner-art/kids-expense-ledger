@@ -334,10 +334,13 @@ async function confirmBill(id, uid) {
   invalidateBills();
 }
 
-async function getMonthlySummary(month, scope, uid) {
+async function getSummary(mode, value, scope, uid) {
   const [all, users] = await Promise.all([allBills(), listUsers()]);
   const scoped = scope === "mine" ? all.filter((bill) => bill.created_by_id === uid) : all;
-  const bills = scoped.filter((bill) => bill.period === month).sort((a, b) => a.bill_no.localeCompare(b.bill_no));
+  const inRange = (period) => (mode === "year" ? period.slice(0, 4) === value : period === value);
+  const bills = scoped
+    .filter((bill) => inRange(bill.period))
+    .sort((a, b) => a.period.localeCompare(b.period) || a.bill_no.localeCompare(b.bill_no));
   const names = nameMap(users);
 
   const breakdown = {
@@ -366,9 +369,22 @@ async function getMonthlySummary(month, scope, uid) {
     }))
     .sort((a, b) => b.totalCents - a.totalCents || a.category.localeCompare(b.category, "zh-CN"));
 
+  const monthlyMap = new Map();
+  for (const bill of bills) {
+    if (!monthlyMap.has(bill.period)) monthlyMap.set(bill.period, { period: bill.period, billCount: 0, totalCents: 0 });
+    const row = monthlyMap.get(bill.period);
+    row.billCount += 1;
+    row.totalCents += bill.amount_cents;
+  }
+
   return {
-    month,
-    availableMonths: [...new Set(scoped.map((bill) => bill.period))].sort().reverse(),
+    mode,
+    value,
+    options:
+      mode === "year"
+        ? [...new Set(scoped.map((bill) => bill.period.slice(0, 4)))].sort().reverse()
+        : [...new Set(scoped.map((bill) => bill.period))].sort().reverse(),
+    monthly: [...monthlyMap.values()].sort((a, b) => b.period.localeCompare(a.period)),
     totalBills: bills.length,
     totalCents,
     breakdown,
@@ -380,12 +396,12 @@ async function getMonthlySummary(month, scope, uid) {
 // ---------------------------------------------------------------- CSV
 
 function categoryCsv(summary) {
-  const lines = [csvLine(["月份", "开销类别", "记录数", "金额(元)", "占总开销(%)"])];
+  const lines = [csvLine(["统计范围", "开销类别", "记录数", "金额(元)", "占总开销(%)"])];
   for (const row of summary.byCategory) {
     const share = summary.totalCents ? (row.totalCents / summary.totalCents) * 100 : 0;
-    lines.push(csvLine([summary.month, row.category, row.billCount, money(row.totalCents), share.toFixed(1)]));
+    lines.push(csvLine([summary.value, row.category, row.billCount, money(row.totalCents), share.toFixed(1)]));
   }
-  lines.push(csvLine([summary.month, "合计", summary.totalBills, money(summary.totalCents), "100.0"]));
+  lines.push(csvLine([summary.value, "合计", summary.totalBills, money(summary.totalCents), "100.0"]));
   return lines.join("\r\n");
 }
 
@@ -493,9 +509,10 @@ function nav(user, active) {
   <nav>
     ${link("/bills", "bills", "开销记录")}
     ${link("/bills/new", "new", "记一笔")}
-    ${link("/summary", "summary", "月度汇总")}
+    ${link("/summary", "summary", "汇总")}
   </nav>
   <div class="who"><span>${esc(user.display_name)}</span>
+    <a class="link" href="/password">改密码</a>
     <form method="post" action="/logout"><button class="link" type="submit">退出</button></form>
   </div>
 </header>`;
@@ -508,7 +525,7 @@ function tabbar(active) {
   return `<nav class="tabbar">
   ${item("/bills", "bills", "开销记录", `<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>`)}
   ${item("/bills/new", "new", "记一笔", `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`)}
-  ${item("/summary", "summary", "月度汇总", `<svg viewBox="0 0 24 24"><path d="M5 19V10M12 19V5M19 19v-6"/></svg>`)}
+  ${item("/summary", "summary", "汇总", `<svg viewBox="0 0 24 24"><path d="M5 19V10M12 19V5M19 19v-6"/></svg>`)}
 </nav>`;
 }
 
@@ -525,7 +542,7 @@ function layout(user, active, content, flash) {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="开销账本">
-<link rel="stylesheet" href="/static/style.css?v=7"></head><body>
+<link rel="stylesheet" href="/static/style.css?v=8"></head><body>
 ${user ? nav(user, active) : ""}
 <main class="wrap">${flashHtml(flash)}${content}</main>
 ${user ? tabbar(active) : ""}
@@ -677,8 +694,21 @@ ${error ? `<div class="flashes"><div class="flash error">${esc(error)}</div></di
 </form>`;
 }
 
-function billDetailPage(bill, user) {
-  const isOwner = bill.created_by_id === user.id;
+function passwordPage(error) {
+  return `
+<div class="page-head"><h1>修改密码</h1><a class="btn ghost" href="/bills">返回列表</a></div>
+${error ? `<div class="flashes"><div class="flash error">${esc(error)}</div></div>` : ""}
+<form method="post" action="/password" class="panel form">
+  <label>当前密码<input type="password" name="current" required autocomplete="current-password"></label>
+  <label>新密码<input type="password" name="next" required minlength="6" autocomplete="new-password" placeholder="至少 6 位"></label>
+  <label>确认新密码<input type="password" name="confirm" required minlength="6" autocomplete="new-password"></label>
+  <div class="row-actions">
+    <button class="btn primary" type="submit">保存新密码</button>
+  </div>
+</form>`;
+}
+
+function billDetailPage(bill, user) {  const isOwner = bill.created_by_id === user.id;
   let actions = "";
   if (isOwner && bill.status === "PENDING") {
     actions = `<div class="row-actions">
@@ -710,30 +740,35 @@ ${actions}`;
 }
 
 function summaryPage(summary, scope) {
-  const monthOptions = summary.availableMonths.length
-    ? summary.availableMonths.map(
-        (month) => `<option value="${month}" ${summary.month === month ? "selected" : ""}>${month}</option>`
-      )
-    : `<option value="${summary.month}" selected>${summary.month}（无数据）</option>`;
+  const isYear = summary.mode === "year";
+  const options = summary.options.length ? summary.options : [summary.value];
+  const optionHtml = options
+    .map((item) => `<option value="${item}" ${summary.value === item ? "selected" : ""}>${item}</option>`)
+    .join("");
 
   return `
-<div class="page-head"><h1>月度汇总</h1>
+<div class="page-head"><h1>开销汇总</h1>
   <div class="row-actions">
-    <a class="btn" href="/summary/export?month=${summary.month}&scope=${scope}&group=category">按类别汇总 CSV</a>
-    <a class="btn" href="/summary/export?month=${summary.month}&scope=${scope}&group=detail">当月明细 CSV</a>
+    <a class="btn" href="/summary/export?mode=${summary.mode}&value=${summary.value}&scope=${scope}&group=category">按类别汇总 CSV</a>
+    <a class="btn" href="/summary/export?mode=${summary.mode}&value=${summary.value}&scope=${scope}&group=detail">明细 CSV</a>
   </div>
 </div>
 <div class="tabs">
-  <a href="/summary?month=${summary.month}&scope=mine" class="${scope === "mine" ? "active" : ""}">我的开销汇总</a>
-  <a href="/summary?month=${summary.month}&scope=all" class="${scope === "all" ? "active" : ""}">全部家庭成员 · 只读</a>
+  <a href="/summary?mode=month&value=${isYear ? currentMonth() : summary.value}&scope=${scope}" class="${isYear ? "" : "active"}">按月汇总</a>
+  <a href="/summary?mode=year&value=${isYear ? summary.value : summary.value.slice(0, 4)}&scope=${scope}" class="${isYear ? "active" : ""}">按年汇总</a>
+</div>
+<div class="tabs">
+  <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=mine" class="${scope === "mine" ? "active" : ""}">我的开销</a>
+  <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=all" class="${scope === "all" ? "active" : ""}">全部家庭成员 · 只读</a>
 </div>
 <form class="filters" method="get" action="/summary">
   <input type="hidden" name="scope" value="${scope}">
-  <select name="month">${monthOptions}</select>
+  <input type="hidden" name="mode" value="${summary.mode}">
+  <select name="value">${optionHtml}</select>
   <button class="btn" type="submit">查看</button>
 </form>
 <div class="cards">
-  <div class="card-stat"><div class="label">记录笔数</div><div class="value">${summary.totalBills}</div><div class="sub">${esc(summary.month)}</div></div>
+  <div class="card-stat"><div class="label">记录笔数</div><div class="value">${summary.totalBills}</div><div class="sub">${esc(summary.value)}</div></div>
   <div class="card-stat"><div class="label">总金额</div><div class="value">${money(summary.totalCents)}</div><div class="sub">元</div></div>
   <div class="card-stat"><div class="label">待确认</div><div class="value">${summary.breakdown.PENDING.count}</div><div class="sub">${money(summary.breakdown.PENDING.totalCents)} 元</div></div>
   <div class="card-stat"><div class="label">已确认</div><div class="value">${summary.breakdown.CONFIRMED.count}</div><div class="sub">${money(summary.breakdown.CONFIRMED.totalCents)} 元</div></div>
@@ -759,9 +794,20 @@ function summaryPage(summary, scope) {
         <td class="num" data-label="占比">${row.share.toFixed(1)}%</td></tr>`
             )
             .join("")
-        : `<tr><td colspan="4" class="empty">${esc(summary.month)} 没有记录</td></tr>`
+        : `<tr><td colspan="4" class="empty">${esc(summary.value)} 没有记录</td></tr>`
     }</tbody></table></div>
-</div>`;
+</div>
+${
+  isYear
+    ? `<h2>按月明细</h2><div class="panel"><table class="cards-m">
+  <thead><tr><th>月份</th><th class="num">笔数</th><th class="num">金额(元)</th></tr></thead>
+  <tbody>${summary.monthly.map(
+    (row) => `<tr><td data-label="月份">${esc(row.period)}</td>
+    <td class="num" data-label="笔数">${row.billCount}</td>
+    <td class="num" data-label="金额(元)">${money(row.totalCents)}</td></tr>`
+  ).join("")}</tbody></table></div>`
+    : ""
+}`;
 }
 
 // ---------------------------------------------------------------- HTTP
@@ -925,6 +971,29 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
 
+    if (pathname === "/password") {
+      if (method === "GET") {
+        return send(res, 200, layout(user, "", passwordPage(null), flash));
+      }
+      const form = await readForm(req);
+      const current = String(form.get("current") || "");
+      const next = String(form.get("next") || "");
+      const confirm = String(form.get("confirm") || "");
+      const rows = await rest("users", q([["select", "password_hash"], ["id", `eq.${user.id}`]]));
+      let error = null;
+      if (!rows.length || !verifyPassword(current, rows[0].password_hash)) error = "当前密码不正确";
+      else if (next.length < 6) error = "新密码至少 6 位";
+      else if (next !== confirm) error = "两次输入的新密码不一致";
+      else if (next === current) error = "新密码不能与当前密码相同";
+      if (error) return send(res, 200, layout(user, "", passwordPage(error), flash));
+      await rest("users", q([["id", `eq.${user.id}`]]), {
+        method: "PATCH",
+        prefer: "return=minimal",
+        body: { password_hash: hashPassword(next) },
+      });
+      return redirect(res, "/password", "密码已修改，下次登录请用新密码");
+    }
+
     if (pathname === "/bills" && method === "GET") {
       const filters = {
         tab: url.searchParams.get("tab") === "others" ? "others" : "mine",
@@ -1025,22 +1094,26 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/summary" && method === "GET") {
       const scope = url.searchParams.get("scope") === "all" ? "all" : "mine";
-      const month = url.searchParams.get("month") || currentMonth();
-      let summary = await getMonthlySummary(month, scope, user.id);
-      if (!summary.availableMonths.includes(month) && summary.availableMonths.length) {
-        summary = await getMonthlySummary(summary.availableMonths[0], scope, user.id);
+      const mode = url.searchParams.get("mode") === "year" ? "year" : "month";
+      const fallback = mode === "year" ? currentMonth().slice(0, 4) : currentMonth();
+      const value = url.searchParams.get("value") || url.searchParams.get("month") || fallback;
+      let summary = await getSummary(mode, value, scope, user.id);
+      if (!summary.options.includes(value) && summary.options.length) {
+        summary = await getSummary(mode, summary.options[0], scope, user.id);
       }
       return send(res, 200, layout(user, "summary", summaryPage(summary, scope), flash));
     }
 
     if (pathname === "/summary/export" && method === "GET") {
       const scope = url.searchParams.get("scope") === "all" ? "all" : "mine";
-      const month = url.searchParams.get("month") || currentMonth();
-      const summary = await getMonthlySummary(month, scope, user.id);
+      const mode = url.searchParams.get("mode") === "year" ? "year" : "month";
+      const fallback = mode === "year" ? currentMonth().slice(0, 4) : currentMonth();
+      const value = url.searchParams.get("value") || url.searchParams.get("month") || fallback;
+      const summary = await getSummary(mode, value, scope, user.id);
       if (url.searchParams.get("group") === "detail") {
-        return sendCsv(res, monthlyDetailCsv(summary.bills), `bills-${month}-${scope}.csv`);
+        return sendCsv(res, monthlyDetailCsv(summary.bills), `bills-${value}-${scope}.csv`);
       }
-      return sendCsv(res, categoryCsv(summary), `summary-${month}-${scope}.csv`);
+      return sendCsv(res, categoryCsv(summary), `summary-${value}-${scope}.csv`);
     }
 
     return send(res, 404, layout(user, "", `<div class="auth"><h1>404</h1><p class="muted">页面不存在</p><a class="btn primary" href="/bills">回到开销记录</a></div>`));
