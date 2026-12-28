@@ -489,7 +489,7 @@ function nav(user, active) {
   const link = (href, key, label) =>
     `<a href="${href}" class="${active === key ? "active" : ""}">${label}</a>`;
   return `<header class="topbar">
-  <a class="brand" href="/bills">孩子开销账本</a>
+  <span class="brand">孩子开销账本</span>
   <nav>
     ${link("/bills", "bills", "开销记录")}
     ${link("/bills/new", "new", "记一笔")}
