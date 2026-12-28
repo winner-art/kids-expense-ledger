@@ -168,17 +168,37 @@ function readSession(cookieHeader) {
 async function currentUser(req) {
   const uid = readSession(req.headers.cookie);
   if (!uid) return null;
-  const rows = await rest(
-    "users",
-    q([["select", "id,username,display_name"], ["id", `eq.${uid}`]])
-  );
-  return rows[0] || null;
+  const rows = await listUsers();
+  return rows.find((user) => user.id === uid) || null;
 }
 
 // ---------------------------------------------------------------- 业务逻辑
 
+const USERS_CACHE = { at: 0, rows: null };
+const BILLS_CACHE = { at: 0, rows: null };
+
 async function listUsers() {
-  return rest("users", q([["select", "id,username,display_name"], ["order", "id.asc"]]));
+  const now = Date.now();
+  if (USERS_CACHE.rows && now - USERS_CACHE.at < 30000) return USERS_CACHE.rows;
+  const rows = await rest("users", q([["select", "id,username,display_name"], ["order", "id.asc"]]));
+  USERS_CACHE.rows = rows;
+  USERS_CACHE.at = now;
+  return rows;
+}
+
+// 账单总量很小，一次取全量后在内存里筛选，避免每次翻页打好几个请求
+async function allBills() {
+  const now = Date.now();
+  if (BILLS_CACHE.rows && now - BILLS_CACHE.at < 30000) return BILLS_CACHE.rows;
+  const rows = await rest("bills", q([["select", "*"], ["order", "period.desc"], ["order", "bill_no.desc"]]));
+  BILLS_CACHE.rows = rows;
+  BILLS_CACHE.at = now;
+  return rows;
+}
+
+// 任何写入后立即失效，保证看到的是最新数据
+function invalidateBills() {
+  BILLS_CACHE.at = 0;
 }
 
 function nameMap(users) {
@@ -203,42 +223,33 @@ function statsOf(bills) {
 }
 
 async function listBills(uid, { status = "", period = "", keyword = "" } = {}) {
-  const filters = [];
-  if (STATUS_LABELS[status]) filters.push(["status", `eq.${status}`]);
-  if (period) filters.push(["period", `eq.${period}`]);
-  const kw = keyword.replace(/[,%()*]/g, " ").trim();
-  if (kw) {
-    filters.push([
-      "or",
-      `(bill_no.ilike.*${kw}*,category.ilike.*${kw}*,remark.ilike.*${kw}*)`,
-    ]);
-  }
-  const base = [["select", "*"], ...filters, ["order", "period.desc"], ["order", "bill_no.desc"]];
-  const [myBills, otherBills, allBills, periods, users] = await Promise.all([
-    rest("bills", q([...base, ["created_by_id", `eq.${uid}`]])),
-    rest("bills", q([...base, ["created_by_id", `neq.${uid}`]])),
-    rest("bills", q([["select", "status,amount_cents,created_by_id"]])),
-    rest("bills", q([["select", "period"]])),
-    listUsers(),
-  ]);
+  const [bills, users] = await Promise.all([allBills(), listUsers()]);
+  const kw = keyword.replace(/[,%()*]/g, " ").trim().toLowerCase();
+  const matched = bills.filter((bill) => {
+    if (STATUS_LABELS[status] && bill.status !== status) return false;
+    if (period && bill.period !== period) return false;
+    if (kw) {
+      const hay = `${bill.bill_no} ${bill.category} ${bill.remark || ""}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
   const names = nameMap(users);
   return {
-    myBills: myBills.map((bill) => withNames(bill, names)),
-    otherBills: otherBills.map((bill) => withNames(bill, names)),
+    myBills: matched.filter((bill) => bill.created_by_id === uid).map((bill) => withNames(bill, names)),
+    otherBills: matched.filter((bill) => bill.created_by_id !== uid).map((bill) => withNames(bill, names)),
     otherUser: users.find((user) => user.id !== uid) || null,
-    myStats: statsOf(allBills.filter((bill) => bill.created_by_id === uid)),
-    otherStats: statsOf(allBills.filter((bill) => bill.created_by_id !== uid)),
-    periods: [...new Set(periods.map((row) => row.period))].sort().reverse(),
+    myStats: statsOf(bills.filter((bill) => bill.created_by_id === uid)),
+    otherStats: statsOf(bills.filter((bill) => bill.created_by_id !== uid)),
+    periods: [...new Set(bills.map((bill) => bill.period))].sort().reverse(),
   };
 }
 
 async function getBill(id) {
-  const [rows, users] = await Promise.all([
-    rest("bills", q([["select", "*"], ["id", `eq.${id}`]])),
-    listUsers(),
-  ]);
-  if (!rows.length) throw new ServiceError("开销记录不存在", 404);
-  return withNames(rows[0], nameMap(users));
+  const [bills, users] = await Promise.all([allBills(), listUsers()]);
+  const bill = bills.find((row) => row.id === id);
+  if (!bill) throw new ServiceError("开销记录不存在", 404);
+  return withNames(bill, nameMap(users));
 }
 
 function readBillForm(form) {
@@ -277,6 +288,7 @@ async function createBill(uid, form) {
     prefer: "return=minimal",
     body: { bill_no: billNo },
   });
+  invalidateBills();
   return { ...bill, bill_no: billNo };
 }
 
@@ -296,6 +308,7 @@ async function updateBill(id, uid, form) {
       updated_at: new Date().toISOString(),
     },
   });
+  invalidateBills();
 }
 
 async function deleteBill(id, uid) {
@@ -306,6 +319,7 @@ async function deleteBill(id, uid) {
     method: "DELETE",
     prefer: "return=minimal",
   });
+  invalidateBills();
 }
 
 async function confirmBill(id, uid) {
@@ -317,15 +331,13 @@ async function confirmBill(id, uid) {
     prefer: "return=minimal",
     body: { status: "CONFIRMED", confirmed_by_id: uid, confirmed_at: new Date().toISOString() },
   });
+  invalidateBills();
 }
 
 async function getMonthlySummary(month, scope, uid) {
-  const owner = scope === "mine" ? [["created_by_id", `eq.${uid}`]] : [];
-  const [bills, periods, users] = await Promise.all([
-    rest("bills", q([["select", "*"], ["period", `eq.${month}`], ...owner, ["order", "bill_no.asc"]])),
-    rest("bills", q([["select", "period"], ...owner])),
-    listUsers(),
-  ]);
+  const [all, users] = await Promise.all([allBills(), listUsers()]);
+  const scoped = scope === "mine" ? all.filter((bill) => bill.created_by_id === uid) : all;
+  const bills = scoped.filter((bill) => bill.period === month).sort((a, b) => a.bill_no.localeCompare(b.bill_no));
   const names = nameMap(users);
 
   const breakdown = {
@@ -356,7 +368,7 @@ async function getMonthlySummary(month, scope, uid) {
 
   return {
     month,
-    availableMonths: [...new Set(periods.map((row) => row.period))].sort().reverse(),
+    availableMonths: [...new Set(scoped.map((bill) => bill.period))].sort().reverse(),
     totalBills: bills.length,
     totalCents,
     breakdown,
@@ -403,7 +415,55 @@ function monthlyDetailCsv(bills) {
 
 // ---------------------------------------------------------------- 页面
 
+// 让 iPhone / Android 都能把网站装到桌面
+const MANIFEST = JSON.stringify({
+  name: "孩子开销账本",
+  short_name: "开销账本",
+  description: "家庭两人用的孩子开销记账本：一方记录，对方确认。",
+  start_url: "/bills",
+  scope: "/",
+  display: "standalone",
+  orientation: "portrait",
+  lang: "zh-CN",
+  background_color: "#f6f7f9",
+  theme_color: "#0b9e5a",
+  icons: [
+    { src: "/static/icon-192.png", sizes: "192x192", type: "image/png" },
+    { src: "/static/icon-512.png", sizes: "512x512", type: "image/png" },
+    { src: "/static/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ],
+});
+
 let CSS = "";
+let FAVICON = "";
+const ICONS = new Map();
+
+function loadIcons() {
+  for (const name of ["apple-touch-icon.png", "icon-192.png", "icon-512.png"]) {
+    for (const dir of [path.join(__dirname, "static"), path.join(__dirname, "..", "static")]) {
+      try {
+        ICONS.set(`/static/${name}`, fs.readFileSync(path.join(dir, name)));
+        break;
+      } catch {
+        /* 继续尝试下一个位置 */
+      }
+    }
+  }
+}
+
+function loadFavicon() {
+  for (const candidate of [
+    path.join(__dirname, "static", "favicon.svg"),
+    path.join(__dirname, "..", "static", "favicon.svg"),
+  ]) {
+    try {
+      FAVICON = fs.readFileSync(candidate, "utf8");
+      return;
+    } catch {
+      /* 继续尝试下一个位置 */
+    }
+  }
+}
 
 function loadCss() {
   for (const candidate of [
@@ -441,12 +501,41 @@ function nav(user, active) {
 </header>`;
 }
 
+// 手机 App 模式下的底部标签栏
+function tabbar(active) {
+  const item = (href, key, label, icon) =>
+    `<a href="${href}" class="${active === key ? "active" : ""}">${icon}<span>${label}</span></a>`;
+  return `<nav class="tabbar">
+  ${item("/bills", "bills", "开销记录", `<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>`)}
+  ${item("/bills/new", "new", "记一笔", `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`)}
+  ${item("/summary", "summary", "月度汇总", `<svg viewBox="0 0 24 24"><path d="M5 19V10M12 19V5M19 19v-6"/></svg>`)}
+</nav>`;
+}
+
 function layout(user, active, content, flash) {
   return `<!doctype html><html lang="zh-CN"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>孩子开销账本</title><link rel="stylesheet" href="/static/style.css"></head><body>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>孩子开销账本</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b9e5a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="开销账本">
+<link rel="stylesheet" href="/static/style.css?v=7"></head><body>
 ${user ? nav(user, active) : ""}
-<main class="wrap">${flashHtml(flash)}${content}</main></body></html>`;
+<main class="wrap">${flashHtml(flash)}${content}</main>
+${user ? tabbar(active) : ""}
+<script>
+// iOS 上禁用捏合缩放，保持 App 手感
+document.addEventListener("gesturestart", function (event) {
+  event.preventDefault();
+});
+</script>
+</body></html>`;
 }
 
 function authPage(title, fields, button, footer, error) {
@@ -522,13 +611,13 @@ function billsPage(data, filters) {
     ? rows
         .map(
           (bill) => `<tr>
-        <td><a href="/bills/${bill.id}">${esc(bill.bill_no)}</a></td>
-        <td>${esc(bill.period)}</td>
-        <td>${esc(bill.category)}</td>
-        <td class="num">${money(bill.amount_cents)}</td>
-        <td><span class="badge ${bill.status.toLowerCase()}">${STATUS_LABELS[bill.status] || bill.status}</span></td>
-        <td>${esc(bill.confirmer_name || "—")}</td>
-        <td class="remark" title="${esc(bill.remark || "")}">${esc(bill.remark || "")}</td>
+        <td data-label="编号"><a href="/bills/${bill.id}">${esc(bill.bill_no)}</a></td>
+        <td data-label="月份">${esc(bill.period)}</td>
+        <td data-label="类别">${esc(bill.category)}</td>
+        <td class="num" data-label="金额(元)">${money(bill.amount_cents)}</td>
+        <td data-label="状态"><span class="badge ${bill.status.toLowerCase()}">${STATUS_LABELS[bill.status] || bill.status}</span></td>
+        <td data-label="确认人">${esc(bill.confirmer_name || "—")}</td>
+        <td class="remark" data-label="备注" title="${esc(bill.remark || "")}">${esc(bill.remark || "—")}</td>
         <td class="ops">${opsOf(bill)}</td></tr>`
         )
         .join("")
@@ -564,8 +653,8 @@ ${
   <button class="btn" type="submit">筛选</button>
   ${filters.status || filters.period || filters.keyword ? `<a class="btn ghost" href="/bills?tab=${filters.tab}">清空</a>` : ""}
 </form>
-<div class="panel"><table>
-  <thead><tr><th>编号</th><th>月份</th><th>类别</th><th class="num">金额(元)</th><th>状态</th><th>确认人</th><th>备注</th><th></th></tr></thead>
+<div class="panel"><table class="cards-m bills-table">
+  <thead><tr><th>编号</th><th>月份</th><th>类别</th><th class="num">金额(元)</th><th>状态</th><th>确认人</th><th>备注</th><th class="ops">操作</th></tr></thead>
   <tbody>${body}</tbody></table></div>`;
 }
 
@@ -650,24 +739,24 @@ function summaryPage(summary, scope) {
   <div class="card-stat"><div class="label">已确认</div><div class="value">${summary.breakdown.CONFIRMED.count}</div><div class="sub">${money(summary.breakdown.CONFIRMED.totalCents)} 元</div></div>
 </div>
 <div class="grid-2 gap">
-  <div class="panel"><h2>状态分布</h2><table>
+  <div class="panel"><h2>状态分布</h2><table class="cards-m">
     <thead><tr><th>状态</th><th class="num">笔数</th><th class="num">金额(元)</th></tr></thead>
     <tbody>${Object.keys(STATUS_LABELS)
       .map(
-        (key) => `<tr><td><span class="badge ${key.toLowerCase()}">${STATUS_LABELS[key]}</span></td>
-        <td class="num">${summary.breakdown[key].count}</td>
-        <td class="num">${money(summary.breakdown[key].totalCents)}</td></tr>`
+        (key) => `<tr><td data-label="状态"><span class="badge ${key.toLowerCase()}">${STATUS_LABELS[key]}</span></td>
+        <td class="num" data-label="笔数">${summary.breakdown[key].count}</td>
+        <td class="num" data-label="金额(元)">${money(summary.breakdown[key].totalCents)}</td></tr>`
       )
       .join("")}</tbody></table></div>
-  <div class="panel"><h2>类别占比</h2><table>
+  <div class="panel"><h2>类别占比</h2><table class="cards-m">
     <thead><tr><th>类别</th><th class="num">笔数</th><th class="num">金额(元)</th><th class="num">占比</th></tr></thead>
     <tbody>${
       summary.byCategory.length
         ? summary.byCategory
             .map(
-              (row) => `<tr><td>${esc(row.category)}<div class="bar"><span style="width:${row.share.toFixed(1)}%"></span></div></td>
-        <td class="num">${row.billCount}</td><td class="num">${money(row.totalCents)}</td>
-        <td class="num">${row.share.toFixed(1)}%</td></tr>`
+              (row) => `<tr><td data-label="类别">${esc(row.category)}<div class="bar"><span style="width:${row.share.toFixed(1)}%"></span></div></td>
+        <td class="num" data-label="笔数">${row.billCount}</td><td class="num" data-label="金额(元)">${money(row.totalCents)}</td>
+        <td class="num" data-label="占比">${row.share.toFixed(1)}%</td></tr>`
             )
             .join("")
         : `<tr><td colspan="4" class="empty">${esc(summary.month)} 没有记录</td></tr>`
@@ -729,8 +818,36 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (pathname === "/static/style.css") {
-      res.writeHead(200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" });
+      // 带版本号访问，可以放心让浏览器缓存
+      res.writeHead(200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=86400" });
       return res.end(CSS);
+    }
+
+    if (pathname === "/favicon.svg") {
+      if (!FAVICON) {
+        res.writeHead(404);
+        return res.end();
+      }
+      res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=86400" });
+      return res.end(FAVICON);
+    }
+
+    if (pathname === "/favicon.ico") {
+      res.writeHead(302, { Location: "/favicon.svg" });
+      return res.end();
+    }
+
+    if (pathname === "/manifest.webmanifest") {
+      res.writeHead(200, {
+        "Content-Type": "application/manifest+json; charset=utf-8",
+        "Cache-Control": "public, max-age=3600",
+      });
+      return res.end(MANIFEST);
+    }
+
+    if (ICONS.has(pathname)) {
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" });
+      return res.end(ICONS.get(pathname));
     }
 
     const user = await currentUser(req);
@@ -790,6 +907,7 @@ const server = http.createServer(async (req, res) => {
           prefer: "return=representation",
           body: { username, display_name: displayName, password_hash: hashPassword(password) },
         });
+        USERS_CACHE.at = 0;
         res.writeHead(302, { Location: "/bills?flash=" + encodeURIComponent("注册成功，已为你登录") + "&ft=ok", ...setSession(res, rows[0].id) });
         return res.end();
       }
@@ -937,6 +1055,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 loadCss();
+loadFavicon();
+loadIcons();
 server.listen(PORT, HOST, () => {
   console.log(`孩子开销账本已启动：http://${HOST}:${PORT}`);
 });
