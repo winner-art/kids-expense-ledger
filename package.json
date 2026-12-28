@@ -1,37 +1,13 @@
 {
-  "name": "bill-manager",
+  "name": "kids-expense-ledger",
   "version": "1.0.0",
   "private": true,
+  "description": "孩子开销账本 · Node.js 零依赖服务端（数据走 Supabase REST）",
+  "main": "server.js",
+  "engines": {
+    "node": "20.x"
+  },
   "scripts": {
-    "dev": "next dev",
-    "build": "prisma generate && next build",
-    "start": "next start",
-    "start:cloud": "prisma db push && node scripts/seed-if-empty.js && next dev -H 0.0.0.0 -p ${PORT:-3000}",
-    "lint": "next lint",
-    "db:push": "prisma db push",
-    "db:seed": "prisma db seed",
-    "db:reset": "prisma db push --force-reset && prisma db seed",
-    "db:studio": "prisma studio"
-  },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
-  },
-  "dependencies": {
-    "@prisma/client": "6.19.3",
-    "next": "15.5.31",
-    "react": "19.1.0",
-    "react-dom": "19.1.0",
-    "zod": "3.25.76"
-  },
-  "devDependencies": {
-    "@types/node": "22.15.30",
-    "@types/react": "19.1.8",
-    "@types/react-dom": "19.1.6",
-    "autoprefixer": "10.4.21",
-    "postcss": "8.5.6",
-    "prisma": "6.19.3",
-    "tailwindcss": "3.4.19",
-    "tsx": "4.20.3",
-    "typescript": "5.8.3"
+    "start": "node server.js"
   }
 }
