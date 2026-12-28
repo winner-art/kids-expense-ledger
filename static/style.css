@@ -158,9 +158,8 @@ tbody tr:last-child td { border-bottom: none; }
   background: #eef0f3;
   color: #4b5563;
 }
-.badge.draft { background: #eef0f3; color: #4b5563; }
-.badge.submitted { background: #fdf3e2; color: var(--warn); }
-.badge.merged { background: var(--brand-soft); color: var(--brand-dark); }
+.badge.pending { background: #fdf3e2; color: var(--warn); }
+.badge.confirmed { background: var(--brand-soft); color: var(--brand-dark); }
 
 .detail { display: grid; grid-template-columns: 120px 1fr; gap: 8px 16px; margin: 0; }
 .detail dt { color: var(--muted); font-size: 13px; }
