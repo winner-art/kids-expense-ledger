@@ -594,7 +594,7 @@ function layout(user, active, content, flash) {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="开销账本">
-<link rel="stylesheet" href="/static/style.css?v=10"></head><body>
+<link rel="stylesheet" href="/static/style.css?v=11"></head><body>
 ${user ? nav(user, active, q) : ""}
 <main class="wrap">${flashHtml(flash)}${content}</main>
 ${user ? tabbar(active, q) : ""}
@@ -705,6 +705,37 @@ function routerScript() {
       })(links[i].getAttribute("href"));
     }
   }
+
+  // 汇总页下钻：点了才去取对应层级的内容
+  document.addEventListener("click", function (event) {
+    var trigger = event.target.closest ? event.target.closest("[data-url]") : null;
+    if (!trigger) return;
+    event.preventDefault();
+    var box = trigger.nextElementSibling;
+    if (!box || !box.classList.contains("drill-box")) {
+      box = document.createElement("div");
+      box.className = "drill-box";
+      trigger.parentNode.insertBefore(box, trigger.nextSibling);
+    }
+    if (box.dataset.loaded === "1") {
+      box.hidden = !box.hidden;
+      trigger.classList.toggle("open", !box.hidden);
+      return;
+    }
+    trigger.classList.add("open");
+    box.innerHTML = '<div class="skeleton"><i style="width:58%"></i><i style="width:82%"></i></div>';
+    fetch(trigger.getAttribute("data-url"), { credentials: "same-origin" })
+      .then(function (resp) {
+        return resp.text();
+      })
+      .then(function (html) {
+        box.innerHTML = html;
+        box.dataset.loaded = "1";
+      })
+      .catch(function () {
+        box.innerHTML = '<div class="empty">加载失败，请重试</div>';
+      });
+  });
 
   document.addEventListener("click", function (event) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
@@ -980,15 +1011,64 @@ function summaryPage(summary, scope) {
 </div>
 ${
   isYear
-    ? `<h2>按月明细</h2><div class="panel"><table class="cards-m">
-  <thead><tr><th>月份</th><th class="num">笔数</th><th class="num">金额(元)</th></tr></thead>
-  <tbody>${summary.monthly.map(
-    (row) => `<tr><td data-label="月份">${esc(row.period)}</td>
-    <td class="num" data-label="笔数">${row.billCount}</td>
-    <td class="num" data-label="金额(元)">${money(row.totalCents)}</td></tr>`
-  ).join("")}</tbody></table></div>`
-    : ""
+    ? `<h2>按月明细<span class="hint">点月份展开成员</span></h2>
+<div class="panel drill">${
+        summary.monthly.length
+          ? summary.monthly
+              .map(
+                (row) => `<button class="drill-row" type="button" data-url="/summary/drill?level=members&mode=month&value=${row.period}&scope=${scope}">
+      <span class="drill-name">${esc(row.period)}</span>
+      <span class="muted">${row.billCount} 笔</span>
+      <span class="num">${money(row.totalCents)} 元</span>
+      <span class="chev">›</span></button>`
+              )
+              .join("")
+          : `<div class="empty">${esc(summary.value)} 年还没有记录</div>`
+      }</div>`
+    : `<h2>成员明细<span class="hint">点成员展开账目</span></h2>
+<div class="panel drill">${memberRowsHtml(summary, scope)}</div>`
 }`;
+}
+
+// 按成员汇总行（点击后懒加载该成员的具体记录）
+function memberRowsHtml(summary, scope) {
+  const map = new Map();
+  for (const bill of summary.bills) {
+    if (!map.has(bill.created_by_id)) {
+      map.set(bill.created_by_id, { id: bill.created_by_id, name: bill.creator_name, count: 0, totalCents: 0 });
+    }
+    const row = map.get(bill.created_by_id);
+    row.count += 1;
+    row.totalCents += bill.amount_cents;
+  }
+  const rows = [...map.values()].sort((a, b) => b.totalCents - a.totalCents);
+  if (!rows.length) return `<div class="empty">${esc(summary.value)} 没有记录</div>`;
+  return rows
+    .map(
+      (row) => `<button class="drill-row" type="button" data-url="/summary/drill?level=bills&mode=${summary.mode}&value=${summary.value}&scope=${scope}&uid=${row.id}">
+      <span class="drill-name">${esc(row.name)}</span>
+      <span class="muted">${row.count} 笔</span>
+      <span class="num">${money(row.totalCents)} 元</span>
+      <span class="chev">›</span></button>`
+    )
+    .join("");
+}
+
+function billRowsHtml(bills) {
+  if (!bills.length) return `<div class="empty">没有记录</div>`;
+  return `<table class="cards-m drill-table">
+  <thead><tr><th>编号</th><th>月份</th><th>类别</th><th class="num">金额(元)</th><th>状态</th></tr></thead>
+  <tbody>${bills
+    .map(
+      (bill) => `<tr>
+      <td data-label="编号"><a href="/bills/${bill.id}">${esc(bill.bill_no)}</a></td>
+      <td data-label="月份">${esc(bill.period)}</td>
+      <td data-label="类别">${esc(bill.category)}</td>
+      <td class="num" data-label="金额(元)">${money(bill.amount_cents)}</td>
+      <td data-label="状态"><span class="badge ${bill.status.toLowerCase()}">${STATUS_LABELS[bill.status]}</span></td>
+    </tr>`
+    )
+    .join("")}</tbody></table>`;
 }
 
 // ---------------------------------------------------------------- HTTP
@@ -1275,6 +1355,20 @@ const server = http.createServer(async (req, res) => {
           throw error;
         }
       }
+    }
+
+    // 汇总下钻：先按成员，再按成员的具体账目，均为点击时懒加载
+    if (pathname === "/summary/drill" && method === "GET") {
+      const scope = parseScope(url);
+      const mode = url.searchParams.get("mode") === "year" ? "year" : "month";
+      const value =
+        url.searchParams.get("value") || (mode === "year" ? currentMonth().slice(0, 4) : currentMonth());
+      const summary = await getSummary(mode, value, scope, user.id);
+      if (url.searchParams.get("level") === "bills") {
+        const uid = Number(url.searchParams.get("uid"));
+        return send(res, 200, billRowsHtml(summary.bills.filter((bill) => bill.created_by_id === uid)));
+      }
+      return send(res, 200, memberRowsHtml(summary, scope));
     }
 
     if (pathname === "/summary" && method === "GET") {

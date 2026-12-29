@@ -32,6 +32,35 @@ html.navigating::after { width: 82%; opacity: 1; }
 .tabbar a:active, .topbar nav a:active { opacity: 0.45; }
 .tabbar a, .topbar nav a { transition: opacity 0.1s; }
 
+/* 汇总页下钻 */
+.hint { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+.panel.drill { padding: 0; overflow: hidden; }
+.drill-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.drill-row:last-child { border-bottom: 0; }
+.drill-row:active { background: var(--brand-soft); }
+.drill-row .drill-name { flex: 1; font-weight: 500; }
+.drill-row .num { font-variant-numeric: tabular-nums; }
+.drill-row .chev { color: var(--muted); transition: transform 0.15s; }
+.drill-row.open .chev { transform: rotate(90deg); }
+.drill-box { padding: 4px 12px 10px; background: #fbfcfd; border-bottom: 1px solid var(--border); }
+.drill-box .drill-row { padding: 12px 4px; background: transparent; }
+.drill-box .drill-box { padding: 0 0 8px 12px; background: transparent; border-bottom: 0; }
+.drill-table { font-size: 13px; }
+.drill-box .empty { padding: 12px 4px; }
+
 /* 切换页面时的骨架占位 */
 .skeleton { padding: 10px 0; }
 .skeleton i {
