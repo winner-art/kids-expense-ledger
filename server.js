@@ -60,8 +60,25 @@ const esc = (value) =>
 
 const money = (cents) => ((Number(cents) || 0) / 100).toFixed(2);
 
-const shortTime = (value) =>
-  value ? String(value).slice(0, 16).replace("T", " ") : "—";
+// 数据库存的是 UTC 时间，展示统一换算成北京时间
+const TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const shortTime = (value) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value).slice(0, 16).replace("T", " ");
+  const parts = {};
+  for (const part of TIME_FORMATTER.formatToParts(date)) parts[part.type] = part.value;
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+};
 
 const isValidPeriod = (period) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(period || ""));
 
@@ -246,11 +263,15 @@ async function listBills(uid, { status = "", period = "", keyword = "" } = {}) {
     }
     return true;
   });
+  // 最近创建的排在最前
+  const ordered = [...matched].sort((a, b) =>
+    String(b.created_at || "").localeCompare(String(a.created_at || "")) || b.id - a.id
+  );
   const names = nameMap(users);
   return {
-    myBills: matched.filter((bill) => bill.created_by_id === uid).map((bill) => withNames(bill, names)),
-    otherBills: matched.filter((bill) => bill.created_by_id !== uid).map((bill) => withNames(bill, names)),
-    familyBills: matched.map((bill) => withNames(bill, names)),
+    myBills: ordered.filter((bill) => bill.created_by_id === uid).map((bill) => withNames(bill, names)),
+    otherBills: ordered.filter((bill) => bill.created_by_id !== uid).map((bill) => withNames(bill, names)),
+    familyBills: ordered.map((bill) => withNames(bill, names)),
     otherUser: users.find((user) => user.id !== uid) || null,
     myStats: statsOf(bills.filter((bill) => bill.created_by_id === uid)),
     otherStats: statsOf(bills.filter((bill) => bill.created_by_id !== uid)),
@@ -278,14 +299,26 @@ function readBillForm(form) {
   return { period, category, remark: remark || null, amountCents };
 }
 
+// 编号按月独立递增：当月没有记录时从 0001 开始
+async function nextBillNo(period) {
+  const rows = (await allBills()).filter((bill) => bill.period === period);
+  let max = 0;
+  for (const row of rows) {
+    const match = /-(\d+)$/.exec(String(row.bill_no || ""));
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return `K${period.replace("-", "")}-${String(max + 1).padStart(4, "0")}`;
+}
+
 async function createBill(uid, form) {
   const { period, category, remark, amountCents } = readBillForm(form);
   const now = new Date().toISOString();
+  const billNo = await nextBillNo(period);
   const rows = await rest("bills", "", {
     method: "POST",
     prefer: "return=representation",
     body: {
-      bill_no: `TMP-${crypto.randomUUID()}`,
+      bill_no: billNo,
       period,
       category,
       amount_cents: amountCents,
@@ -295,15 +328,8 @@ async function createBill(uid, form) {
       created_by_id: uid,
     },
   });
-  const bill = rows[0];
-  const billNo = `K${period.replace("-", "")}-${String(bill.id).padStart(4, "0")}`;
-  await rest("bills", q([["id", `eq.${bill.id}`]]), {
-    method: "PATCH",
-    prefer: "return=minimal",
-    body: { bill_no: billNo },
-  });
   invalidateBills();
-  return { ...bill, bill_no: billNo };
+  return rows[0];
 }
 
 async function updateBill(id, uid, form) {
