@@ -286,6 +286,18 @@ td.ops .btn { display: inline-block; vertical-align: middle; min-width: 56px; te
 .badge.pending { background: #fdf3e2; color: var(--warn); }
 .badge.confirmed { background: var(--brand-soft); color: var(--brand-dark); }
 
+/* 状态列里附带的浏览标记 */
+.status-cell { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.seen {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #f1f3f5;
+  color: #98a1ad;
+}
+.seen.on { background: var(--brand-soft); color: var(--brand-dark); }
+
 .detail { display: grid; grid-template-columns: 120px 1fr; gap: 8px 16px; margin: 0; }
 .detail dt { color: var(--muted); font-size: 13px; }
 .detail dd { margin: 0; }

@@ -362,6 +362,42 @@ async function deleteBill(id, uid) {
   invalidateBills();
 }
 
+// 对方点开详情即算浏览：只记录第一次浏览，重复打开不再写库
+async function markViewed(bill, uid) {
+  if (bill.created_by_id === uid || bill.viewed_at) return bill;
+  const now = new Date().toISOString();
+  try {
+    await rest("bills", q([["id", `eq.${bill.id}`], ["viewed_at", "is.null"]]), {
+      method: "PATCH",
+      prefer: "return=minimal",
+      body: { viewed_by_id: uid, viewed_at: now },
+    });
+  } catch (error) {
+    // 标记失败不影响正常查看
+    console.error("标记已浏览失败：", error.message);
+    return bill;
+  }
+  invalidateBills();
+  return { ...bill, viewed_by_id: uid, viewed_at: now };
+}
+
+// 打开「对方的开销」列表时，把对方还没被看过的记录一次性标记为已浏览
+async function markAllViewed(uid) {
+  const pending = (await allBills()).filter((bill) => bill.created_by_id !== uid && !bill.viewed_at);
+  if (!pending.length) return;
+  try {
+    await rest("bills", q([["created_by_id", `neq.${uid}`], ["viewed_at", "is.null"]]), {
+      method: "PATCH",
+      prefer: "return=minimal",
+      body: { viewed_by_id: uid, viewed_at: new Date().toISOString() },
+    });
+  } catch (error) {
+    console.error("批量标记已浏览失败：", error.message);
+    return;
+  }
+  invalidateBills();
+}
+
 async function confirmBill(id, uid) {
   const bill = await getBill(id);
   if (bill.created_by_id === uid) throw new ServiceError("不能确认自己的记录，需要由对方用户确认", 403);
@@ -594,7 +630,7 @@ function layout(user, active, content, flash) {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="开销账本">
-<link rel="stylesheet" href="/static/style.css?v=17"></head><body>
+<link rel="stylesheet" href="/static/style.css?v=18"></head><body>
 ${user ? nav(user, active, q) : ""}
 <main class="wrap">${flashHtml(flash)}${content}</main>
 ${user ? tabbar(active, q) : ""}
@@ -748,7 +784,9 @@ function routerScript() {
     go(href);
   });
 
-  document.addEventListener("submit", function () {
+  // 确认框点了「取消」时事件已被取消，不能把页面停在加载状态
+  document.addEventListener("submit", function (event) {
+    if (event.defaultPrevented) return;
     document.documentElement.classList.add("navigating");
   });
 
@@ -800,6 +838,16 @@ const registerClosedPage = (count) => `<div class="auth">
   <p style="margin-top:20px"><a class="btn primary" href="/login">去登录</a></p>
 </div>`;
 
+// 我的开销里额外显示对方是否点开看过这条记录
+function statusCell(bill, tab) {
+  const badge = `<span class="badge ${bill.status.toLowerCase()}">${STATUS_LABELS[bill.status] || bill.status}</span>`;
+  if (tab !== "mine") return badge;
+  const seen = bill.viewed_at
+    ? `<span class="seen on">已浏览</span>`
+    : `<span class="seen">未浏览</span>`;
+  return `<span class="status-cell">${badge}${seen}</span>`;
+}
+
 function billsPage(data, filters) {
   const tab = filters.tab;
   const rows = tab === "others" ? data.otherBills : tab === "family" ? data.familyBills : data.myBills;
@@ -842,7 +890,7 @@ function billsPage(data, filters) {
         <td data-label="月份">${esc(bill.period)}</td>
         <td data-label="类别">${esc(bill.category)}</td>
         <td class="num" data-label="金额(元)">${money(bill.amount_cents)}</td>
-        <td data-label="状态"><span class="badge ${bill.status.toLowerCase()}">${STATUS_LABELS[bill.status] || bill.status}</span></td>
+        <td data-label="状态">${statusCell(bill, tab)}</td>
         <td data-label="确认人">${esc(bill.confirmer_name || "—")}</td>
         <td class="remark" data-label="备注" title="${esc(bill.remark || "")}">${esc(bill.remark || "—")}</td>
         <td class="ops">${opsOf(bill)}</td></tr>`
@@ -944,6 +992,13 @@ function billDetailPage(bill, user) {  const isOwner = bill.created_by_id === us
   <dt>记录人</dt><dd>${esc(bill.creator_name)}</dd>
   <dt>确认人</dt><dd>${esc(bill.confirmer_name || "—")}</dd>
   <dt>确认时间</dt><dd>${esc(shortTime(bill.confirmed_at))}</dd>
+  <dt>浏览状态</dt><dd>${
+    bill.viewed_at
+      ? `${isOwner ? "对方已浏览" : "你已浏览"} · ${esc(shortTime(bill.viewed_at))}`
+      : isOwner
+        ? "对方还没看过这条记录"
+        : "未浏览"
+  }</dd>
   <dt>备注</dt><dd>${esc(bill.remark || "—")}</dd>
   <dt>记录时间</dt><dd>${esc(shortTime(bill.created_at))}</dd>
 </dl></div>
@@ -1268,6 +1323,8 @@ const server = http.createServer(async (req, res) => {
         keyword: (url.searchParams.get("keyword") || "").trim(),
       };
       const data = await listBills(user.id, filters);
+      // 走进「对方的开销」就算浏览过对方的记录
+      if (filters.tab === "others") await markAllViewed(user.id);
       return send(res, 200, layout(user, "bills", billsPage(data, filters), flash));
     }
 
@@ -1349,7 +1406,7 @@ const server = http.createServer(async (req, res) => {
 
       if (!action && method === "GET") {
         try {
-          const bill = await getBill(id);
+          const bill = await markViewed(await getBill(id), user.id);
           return send(res, 200, layout(user, "bills", billDetailPage(bill, user), flash));
         } catch (error) {
           if (error instanceof ServiceError) return redirect(res, "/bills", error.message, "error");
