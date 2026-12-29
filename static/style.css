@@ -13,6 +13,41 @@
 
 * { box-sizing: border-box; }
 
+/* 点击后立刻出现的顶部进度条，避免等待时以为卡死 */
+html::after {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 0;
+  background: var(--brand);
+  opacity: 0;
+  z-index: 999;
+  transition: width 0.45s ease-out, opacity 0.15s;
+}
+html.navigating::after { width: 82%; opacity: 1; }
+
+/* 手指按下即时反馈 */
+.tabbar a:active, .topbar nav a:active { opacity: 0.45; }
+.tabbar a, .topbar nav a { transition: opacity 0.1s; }
+
+/* 切换页面时的骨架占位 */
+.skeleton { padding: 10px 0; }
+.skeleton i {
+  display: block;
+  height: 16px;
+  margin: 14px 0;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #eceff3 25%, #f7f8fa 37%, #eceff3 63%);
+  background-size: 400% 100%;
+  animation: skeleton-shine 1.2s ease infinite;
+}
+@keyframes skeleton-shine {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
 body {
   margin: 0;
   background: var(--bg);

@@ -201,6 +201,18 @@ function invalidateBills() {
   BILLS_CACHE.at = 0;
 }
 
+// 页面缓存版本号：数据一变就变，避免浏览器复用旧页面
+function dataVersion() {
+  const rows = BILLS_CACHE.rows;
+  if (!rows) return "cold";
+  let latest = "";
+  for (const row of rows) {
+    const stamp = String(row.updated_at || row.created_at || "");
+    if (stamp > latest) latest = stamp;
+  }
+  return `${rows.length}-${latest.replace(/\D/g, "").slice(0, 14) || "0"}`;
+}
+
 function nameMap(users) {
   return new Map(users.map((user) => [user.id, user.display_name]));
 }
@@ -238,9 +250,11 @@ async function listBills(uid, { status = "", period = "", keyword = "" } = {}) {
   return {
     myBills: matched.filter((bill) => bill.created_by_id === uid).map((bill) => withNames(bill, names)),
     otherBills: matched.filter((bill) => bill.created_by_id !== uid).map((bill) => withNames(bill, names)),
+    familyBills: matched.map((bill) => withNames(bill, names)),
     otherUser: users.find((user) => user.id !== uid) || null,
     myStats: statsOf(bills.filter((bill) => bill.created_by_id === uid)),
     otherStats: statsOf(bills.filter((bill) => bill.created_by_id !== uid)),
+    familyStats: statsOf(bills),
     periods: [...new Set(bills.map((bill) => bill.period))].sort().reverse(),
   };
 }
@@ -334,9 +348,20 @@ async function confirmBill(id, uid) {
   invalidateBills();
 }
 
+function parseScope(url) {
+  const value = url.searchParams.get("scope");
+  if (value === "all" || value === "other") return value;
+  return "mine";
+}
+
 async function getSummary(mode, value, scope, uid) {
   const [all, users] = await Promise.all([allBills(), listUsers()]);
-  const scoped = scope === "mine" ? all.filter((bill) => bill.created_by_id === uid) : all;
+  const scoped =
+    scope === "mine"
+      ? all.filter((bill) => bill.created_by_id === uid)
+      : scope === "other"
+        ? all.filter((bill) => bill.created_by_id !== uid)
+        : all;
   const inRange = (period) => (mode === "year" ? period.slice(0, 4) === value : period === value);
   const bills = scoped
     .filter((bill) => inRange(bill.period))
@@ -501,9 +526,9 @@ function flashHtml(flash) {
   return `<div class="flashes"><div class="flash ${esc(flash.type || "ok")}">${esc(flash.message)}</div></div>`;
 }
 
-function nav(user, active) {
+function nav(user, active, q = "") {
   const link = (href, key, label) =>
-    `<a href="${href}" class="${active === key ? "active" : ""}">${label}</a>`;
+    `<a href="${href}${q}" class="${active === key ? "active" : ""}">${label}</a>`;
   return `<header class="topbar">
   <span class="brand">孩子开销账本</span>
   <nav>
@@ -519,9 +544,9 @@ function nav(user, active) {
 }
 
 // 手机 App 模式下的底部标签栏
-function tabbar(active) {
+function tabbar(active, q = "") {
   const item = (href, key, label, icon) =>
-    `<a href="${href}" class="${active === key ? "active" : ""}">${icon}<span>${label}</span></a>`;
+    `<a href="${href}${q}" class="${active === key ? "active" : ""}">${icon}<span>${label}</span></a>`;
   return `<nav class="tabbar">
   ${item("/bills", "bills", "开销记录", `<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>`)}
   ${item("/bills/new", "new", "记一笔", `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`)}
@@ -530,6 +555,7 @@ function tabbar(active) {
 }
 
 function layout(user, active, content, flash) {
+  const q = user ? `?v=${encodeURIComponent(dataVersion())}` : "";
   return `<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -542,17 +568,143 @@ function layout(user, active, content, flash) {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="开销账本">
-<link rel="stylesheet" href="/static/style.css?v=8"></head><body>
-${user ? nav(user, active) : ""}
+<link rel="stylesheet" href="/static/style.css?v=10"></head><body>
+${user ? nav(user, active, q) : ""}
 <main class="wrap">${flashHtml(flash)}${content}</main>
-${user ? tabbar(active) : ""}
+${user ? tabbar(active, q) : ""}
 <script>
 // iOS 上禁用捏合缩放，保持 App 手感
 document.addEventListener("gesturestart", function (event) {
   event.preventDefault();
 });
 </script>
+${user ? routerScript() : ""}
 </body></html>`;
+}
+
+// 先切换界面、再异步取数据：标签页瞬间切换，内容随后填入
+function routerScript() {
+  return `<script>
+(function () {
+  var wrap = document.querySelector("main.wrap");
+  if (!wrap || !window.fetch || !window.DOMParser) return;
+
+  var CACHE_TTL = 30000;
+  var cache = {};
+
+  function pathOf(url) {
+    try {
+      return new URL(url, location.origin).pathname;
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function activeKey(path) {
+    if (path.indexOf("/bills/new") === 0) return "new";
+    if (path.indexOf("/bills") === 0) return "bills";
+    if (path.indexOf("/summary") === 0) return "summary";
+    return "";
+  }
+
+  function setActive(path) {
+    var key = activeKey(path);
+    var links = document.querySelectorAll(".tabbar a, .topbar nav a");
+    for (var i = 0; i < links.length; i++) {
+      var mine = activeKey(pathOf(links[i].getAttribute("href") || ""));
+      links[i].classList.toggle("active", key !== "" && mine === key);
+    }
+  }
+
+  function grab(html) {
+    var doc = new DOMParser().parseFromString(html, "text/html");
+    var main = doc.querySelector("main.wrap");
+    return main ? main.innerHTML : null;
+  }
+
+  function load(url) {
+    return fetch(url, { credentials: "same-origin" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("http " + res.status);
+        return res.text();
+      })
+      .then(grab);
+  }
+
+  function render(url, html) {
+    wrap.innerHTML = html;
+    setActive(pathOf(url));
+    document.documentElement.classList.remove("navigating");
+    window.scrollTo(0, 0);
+  }
+
+  // 先把标签高亮切过去，再用缓存或骨架屏占位，最后用真实数据替换
+  function go(url) {
+    var hit = cache[url];
+    setActive(pathOf(url));
+    if (hit && Date.now() - hit.at < CACHE_TTL) {
+      render(url, hit.html);
+    } else {
+      document.documentElement.classList.add("navigating");
+      wrap.innerHTML =
+        '<div class="skeleton"><i style="width:64%"></i><i style="width:88%"></i><i style="width:52%"></i><i style="width:76%"></i></div>';
+    }
+    load(url)
+      .then(function (html) {
+        if (!html) {
+          location.href = url;
+          return;
+        }
+        cache[url] = { html: html, at: Date.now() };
+        render(url, html);
+        warm();
+      })
+      .catch(function () {
+        location.href = url;
+      });
+  }
+
+  // 空闲时把其他标签页也取回来，下次点击零等待
+  function warm() {
+    var links = document.querySelectorAll(".tabbar a");
+    for (var i = 0; i < links.length; i++) {
+      (function (href) {
+        if (!href || cache[href]) return;
+        if (pathOf(href) === location.pathname) return;
+        load(href)
+          .then(function (html) {
+            if (html) cache[href] = { html: html, at: Date.now() };
+          })
+          .catch(function () {});
+      })(links[i].getAttribute("href"));
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    var link = event.target.closest ? event.target.closest("a[href]") : null;
+    if (!link || link.target === "_blank") return;
+    var href = link.getAttribute("href") || "";
+    if (href.charAt(0) !== "/" || href.indexOf("/export") >= 0) return;
+    event.preventDefault();
+    history.pushState({ url: href }, "", href);
+    go(href);
+  });
+
+  document.addEventListener("submit", function () {
+    document.documentElement.classList.add("navigating");
+  });
+
+  window.addEventListener("popstate", function () {
+    go(location.pathname + location.search);
+  });
+
+  window.addEventListener("pageshow", function () {
+    document.documentElement.classList.remove("navigating");
+    warm();
+  });
+})();
+</script>`;
 }
 
 function authPage(title, fields, button, footer, error) {
@@ -592,16 +744,16 @@ const registerClosedPage = (count) => `<div class="auth">
 </div>`;
 
 function billsPage(data, filters) {
-  const mine = filters.tab !== "others";
-  const stats = mine ? data.myStats : data.otherStats;
-  const rows = mine ? data.myBills : data.otherBills;
+  const tab = filters.tab;
+  const rows = tab === "others" ? data.otherBills : tab === "family" ? data.familyBills : data.myBills;
+  const stats = tab === "others" ? data.otherStats : tab === "family" ? data.familyStats : data.myStats;
   const otherName = data.otherUser ? data.otherUser.display_name : "对方用户";
   const cards = [
     { label: "总数", value: stats.totalCount, sub: `${money(stats.totalCents)} 元`, filter: "" },
     {
       label: "待确认",
       value: stats.pendingCount,
-      sub: mine ? "等待对方确认" : "待你确认",
+      sub: tab === "mine" ? "等待对方确认" : tab === "others" ? "待你确认" : "双方未核对",
       filter: "PENDING",
     },
     { label: "已确认", value: stats.confirmedCount, sub: "双方已核对", filter: "CONFIRMED" },
@@ -613,15 +765,16 @@ function billsPage(data, filters) {
     (filters.keyword ? `&keyword=${encodeURIComponent(filters.keyword)}` : "");
 
   const opsOf = (bill) => {
-    if (mine) {
+    if (tab === "mine") {
       return bill.status === "PENDING"
         ? `<a class="btn small" href="/bills/${bill.id}/edit">编辑</a>
            <form method="post" action="/bills/${bill.id}/delete" onsubmit="return confirm('确定删除这条记录？');"><button class="btn small danger" type="submit">删除</button></form>`
         : "";
     }
-    return bill.status === "PENDING"
-      ? `<form method="post" action="/bills/${bill.id}/confirm" onsubmit="return confirm('确认这条记录无误？');"><button class="btn small primary" type="submit">确认</button></form>`
-      : "";
+    if (tab === "others" && bill.status === "PENDING") {
+      return `<form method="post" action="/bills/${bill.id}/confirm" onsubmit="return confirm('确认这条记录无误？');"><button class="btn small primary" type="submit">确认</button></form>`;
+    }
+    return "";
   };
 
   const body = rows.length
@@ -643,13 +796,14 @@ function billsPage(data, filters) {
   return `
 <div class="page-head"><h1>开销记录</h1><a class="btn primary" href="/bills/new">+ 记一笔</a></div>
 ${
-  mine && data.otherStats.pendingCount
+  tab === "mine" && data.otherStats.pendingCount
     ? `<div class="inline-action"><a class="btn" href="/bills?tab=others&status=PENDING">${esc(otherName)}有 ${data.otherStats.pendingCount} 条记录待你确认 →</a></div>`
     : ""
 }
 <div class="tabs">
-  <a href="${tabQuery("mine")}" class="${mine ? "active" : ""}">我的开销（${data.myStats.totalCount}）</a>
-  <a href="${tabQuery("others")}" class="${mine ? "" : "active"}">${esc(otherName)}的开销（${data.otherStats.totalCount}）</a>
+  <a href="${tabQuery("mine")}" class="${tab === "mine" ? "active" : ""}">我的开销（${data.myStats.totalCount}）</a>
+  <a href="${tabQuery("others")}" class="${tab === "others" ? "active" : ""}">${esc(otherName)}的开销（${data.otherStats.totalCount}）</a>
+  <a href="${tabQuery("family")}" class="${tab === "family" ? "active" : ""}">全家开销（${data.familyStats.totalCount}）</a>
 </div>
 <div class="cards">${cards
     .map(
@@ -759,7 +913,8 @@ function summaryPage(summary, scope) {
 </div>
 <div class="tabs">
   <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=mine" class="${scope === "mine" ? "active" : ""}">我的开销</a>
-  <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=all" class="${scope === "all" ? "active" : ""}">全部家庭成员 · 只读</a>
+  <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=other" class="${scope === "other" ? "active" : ""}">对方的开销 · 只读</a>
+  <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=all" class="${scope === "all" ? "active" : ""}">全家开销 · 只读</a>
 </div>
 <form class="filters" method="get" action="/summary">
   <input type="hidden" name="scope" value="${scope}">
@@ -815,7 +970,7 @@ ${
 function send(res, status, body, headers = {}) {
   res.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",
-    "Cache-Control": "no-store",
+    "Cache-Control": res.cacheable ? "private, max-age=20, stale-while-revalidate=20" : "no-store",
     ...headers,
   });
   res.end(body);
@@ -963,6 +1118,10 @@ const server = http.createServer(async (req, res) => {
 
     if (!user) return redirect(res, "/login");
 
+    // 页面允许浏览器短暂缓存，配合标签页预取实现秒开；有 flash 的跳转结果不缓存
+    res.cacheable = method === "GET" && !url.searchParams.has("flash");
+    if (res.cacheable) await allBills();
+
     if (pathname === "/logout" && method === "POST") {
       res.writeHead(302, {
         Location: "/login",
@@ -996,7 +1155,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/bills" && method === "GET") {
       const filters = {
-        tab: url.searchParams.get("tab") === "others" ? "others" : "mine",
+        tab: ["others", "family"].includes(url.searchParams.get("tab")) ? url.searchParams.get("tab") : "mine",
         status: url.searchParams.get("status") || "",
         period: url.searchParams.get("period") || "",
         keyword: (url.searchParams.get("keyword") || "").trim(),
@@ -1093,7 +1252,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/summary" && method === "GET") {
-      const scope = url.searchParams.get("scope") === "all" ? "all" : "mine";
+      const scope = parseScope(url);
       const mode = url.searchParams.get("mode") === "year" ? "year" : "month";
       const fallback = mode === "year" ? currentMonth().slice(0, 4) : currentMonth();
       const value = url.searchParams.get("value") || url.searchParams.get("month") || fallback;
@@ -1105,7 +1264,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/summary/export" && method === "GET") {
-      const scope = url.searchParams.get("scope") === "all" ? "all" : "mine";
+      const scope = parseScope(url);
       const mode = url.searchParams.get("mode") === "year" ? "year" : "month";
       const fallback = mode === "year" ? currentMonth().slice(0, 4) : currentMonth();
       const value = url.searchParams.get("value") || url.searchParams.get("month") || fallback;
