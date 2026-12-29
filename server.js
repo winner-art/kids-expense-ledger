@@ -376,8 +376,8 @@ async function confirmBill(id, uid) {
 
 function parseScope(url) {
   const value = url.searchParams.get("scope");
-  if (value === "all" || value === "other") return value;
-  return "mine";
+  if (value === "mine" || value === "other") return value;
+  return "all";
 }
 
 async function getSummary(mode, value, scope, uid) {
@@ -594,7 +594,7 @@ function layout(user, active, content, flash) {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="开销账本">
-<link rel="stylesheet" href="/static/style.css?v=11"></head><body>
+<link rel="stylesheet" href="/static/style.css?v=17"></head><body>
 ${user ? nav(user, active, q) : ""}
 <main class="wrap">${flashHtml(flash)}${content}</main>
 ${user ? tabbar(active, q) : ""}
@@ -1056,16 +1056,17 @@ function memberRowsHtml(summary, scope) {
 
 function billRowsHtml(bills) {
   if (!bills.length) return `<div class="empty">没有记录</div>`;
-  return `<table class="cards-m drill-table">
-  <thead><tr><th>编号</th><th>月份</th><th>类别</th><th class="num">金额(元)</th><th>状态</th></tr></thead>
+  return `<table class="mini-table">
+  <thead><tr><th>编号</th><th>月份</th><th>类别</th><th class="num">金额(元)</th><th>状态</th><th>备注</th></tr></thead>
   <tbody>${bills
     .map(
       (bill) => `<tr>
-      <td data-label="编号"><a href="/bills/${bill.id}">${esc(bill.bill_no)}</a></td>
-      <td data-label="月份">${esc(bill.period)}</td>
-      <td data-label="类别">${esc(bill.category)}</td>
-      <td class="num" data-label="金额(元)">${money(bill.amount_cents)}</td>
-      <td data-label="状态"><span class="badge ${bill.status.toLowerCase()}">${STATUS_LABELS[bill.status]}</span></td>
+      <td><a href="/bills/${bill.id}">${esc(bill.bill_no)}</a></td>
+      <td>${esc(bill.period)}</td>
+      <td>${esc(bill.category)}</td>
+      <td class="num">${money(bill.amount_cents)}</td>
+      <td><span class="badge ${bill.status.toLowerCase()}">${STATUS_LABELS[bill.status]}</span></td>
+      <td title="${esc(bill.remark || "")}">${bill.remark ? esc(bill.remark) : "—"}</td>
     </tr>`
     )
     .join("")}</tbody></table>`;
@@ -1373,7 +1374,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/summary" && method === "GET") {
       const scope = parseScope(url);
-      const mode = url.searchParams.get("mode") === "year" ? "year" : "month";
+      const mode = url.searchParams.get("mode") === "month" ? "month" : "year";
       const fallback = mode === "year" ? currentMonth().slice(0, 4) : currentMonth();
       const value = url.searchParams.get("value") || url.searchParams.get("month") || fallback;
       let summary = await getSummary(mode, value, scope, user.id);
