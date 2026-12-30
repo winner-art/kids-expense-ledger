@@ -104,6 +104,15 @@ function currentMonth() {
   }).format(new Date());
 }
 
+function normalizeMonth(value, fallback) {
+  if (!value) return fallback;
+  const text = String(value);
+  const parts = text.split('-');
+  if (parts.length !== 2 || parts[0].length !== 4 || parts[1].length !== 2) return fallback;
+  if (Number.isNaN(Number(parts[0])) || Number.isNaN(Number(parts[1]))) return fallback;
+  return text;
+}
+
 function q(pairs) {
   const params = new URLSearchParams();
   for (const [key, value] of pairs) if (value !== "" && value != null) params.append(key, value);
@@ -424,7 +433,14 @@ async function getSummary(mode, value, scope, uid) {
       : scope === "other"
         ? all.filter((bill) => bill.created_by_id !== uid)
         : all;
-  const inRange = (period) => (mode === "year" ? period.slice(0, 4) === value : period === value);
+  const isRange = mode === 'range';
+  const [rangeFrom, rangeTo] = isRange ? String(value).split('~') : [null, null];
+  const inRange = (period) =>
+    mode === 'year'
+      ? period.slice(0, 4) === value
+      : isRange
+        ? period >= (rangeFrom || '') && period <= (rangeTo || '')
+        : period === value;
   const bills = scoped
     .filter((bill) => inRange(bill.period))
     .sort((a, b) => a.period.localeCompare(b.period) || a.bill_no.localeCompare(b.bill_no));
@@ -467,6 +483,9 @@ async function getSummary(mode, value, scope, uid) {
   return {
     mode,
     value,
+    label: isRange ? rangeFrom + ' 至 ' + rangeTo : value,
+    rangeFrom,
+    rangeTo,
     options:
       mode === "year"
         ? [...new Set(scoped.map((bill) => bill.period.slice(0, 4)))].sort().reverse()
@@ -486,9 +505,9 @@ function categoryCsv(summary) {
   const lines = [csvLine(["统计范围", "开销类别", "记录数", "金额(元)", "占总开销(%)"])];
   for (const row of summary.byCategory) {
     const share = summary.totalCents ? (row.totalCents / summary.totalCents) * 100 : 0;
-    lines.push(csvLine([summary.value, row.category, row.billCount, money(row.totalCents), share.toFixed(1)]));
+    lines.push(csvLine([summary.label, row.category, row.billCount, money(row.totalCents), share.toFixed(1)]));
   }
-  lines.push(csvLine([summary.value, "合计", summary.totalBills, money(summary.totalCents), "100.0"]));
+  lines.push(csvLine([summary.label, "合计", summary.totalBills, money(summary.totalCents), "100.0"]));
   return lines.join("\r\n");
 }
 
@@ -630,7 +649,7 @@ function layout(user, active, content, flash) {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="开销账本">
-<link rel="stylesheet" href="/static/style.css?v=19"></head><body>
+<link rel="stylesheet" href="/static/style.css?v=26"></head><body>
 ${user ? nav(user, active, q) : ""}
 <main class="wrap">${flashHtml(flash)}${content}</main>
 ${user ? tabbar(active, q) : ""}
@@ -798,6 +817,7 @@ function routerScript() {
     document.documentElement.classList.remove("navigating");
     warm();
   });
+
 })();
 </script>`;
 }
@@ -1041,27 +1061,24 @@ function memberStats(summary) {
   return [...map.values()].sort((a, b) => b.totalCents - a.totalCents);
 }
 
-// 成员开销统计表（替换原来的“状态分布”）
-function memberStatsTableHtml(summary) {
+// 成员开销统计：每位成员一行，点击条目展开该成员账目
+function memberStatsHtml(summary, scope) {
   const rows = memberStats(summary);
   if (!rows.length) {
-    return `<div class="panel"><h2>成员开销统计</h2><div class="empty">${esc(summary.value)} 没有记录</div></div>`;
+    return `<div class="panel"><h2>成员开销统计</h2><div class="empty">${esc(summary.label)} 没有记录</div></div>`;
   }
   const total = rows.reduce((sum, row) => sum + row.totalCents, 0);
   const body = rows
     .map((row) => {
       const share = total ? (row.totalCents / total) * 100 : 0;
-      return `<tr>
-        <td data-label="成员">${esc(row.name)}<div class="bar"><span style="width:${share.toFixed(1)}%"></span></div></td>
-        <td class="num" data-label="笔数">${row.count}</td>
-        <td class="num" data-label="金额(元)">${money(row.totalCents)}</td>
-        <td class="num" data-label="待确认">${row.pendingCount} 笔 · ${money(row.pendingCents)} 元</td>
-      </tr>`;
+      return `<button class="drill-row" type="button" data-url="/summary/drill?level=bills&mode=${summary.mode}&value=${summary.value}&scope=${scope}&uid=${row.id}">
+      <span class="drill-name">${esc(row.name)}<span class="member-sub">占比 ${share.toFixed(0)}% · 待确认 ${row.pendingCount} 笔 ${money(row.pendingCents)} 元</span></span>
+      <span class="muted">${row.count} 笔</span>
+      <span class="num">${money(row.totalCents)} 元</span>
+      <span class="chev">›</span></button>`;
     })
     .join("");
-  return `<div class="panel"><h2>成员开销统计</h2><table class="cards-m">
-    <thead><tr><th>成员</th><th class="num">笔数</th><th class="num">金额(元)</th><th class="num">待确认</th></tr></thead>
-    <tbody>${body}</tbody></table></div>`;
+  return `<div class="panel drill"><div class="panel-head"><h2>成员开销统计<span class="hint">点成员展开账目</span></h2></div><div>${body}</div></div>`;
 }
 
 // 成员开销占比环形图（替换原来的“类别占比”）
@@ -1070,7 +1087,7 @@ function memberShareHtml(summary) {
   const total = rows.reduce((sum, row) => sum + row.totalCents, 0);
   const colorOf = memberColorMap(rows);
   if (!rows.length || total === 0) {
-    return `<div class="panel"><h2>成员开销占比</h2><div class="empty">${esc(summary.value)} 没有记录</div></div>`;
+    return `<div class="panel"><h2>成员开销占比</h2><div class="empty">${esc(summary.label)} 没有记录</div></div>`;
   }
   let acc = 0;
   const stops = rows
@@ -1108,6 +1125,8 @@ function memberShareHtml(summary) {
 
 function summaryPage(summary, scope) {
   const isYear = summary.mode === "year";
+  const isMonth = summary.mode === "month";
+  const isRange = summary.mode === "range";
   const options = summary.options.length ? summary.options : [summary.value];
   const optionHtml = options
     .map((item) => `<option value="${item}" ${summary.value === item ? "selected" : ""}>${item}</option>`)
@@ -1120,50 +1139,28 @@ function summaryPage(summary, scope) {
     <a class="btn" href="/summary/export?mode=${summary.mode}&value=${summary.value}&scope=${scope}&group=detail">明细 CSV</a>
   </div>
 </div>
-<div class="tabs">
-  <a href="/summary?mode=month&value=${isYear ? currentMonth() : summary.value}&scope=${scope}" class="${isYear ? "" : "active"}">按月汇总</a>
-  <a href="/summary?mode=year&value=${isYear ? summary.value : summary.value.slice(0, 4)}&scope=${scope}" class="${isYear ? "active" : ""}">按年汇总</a>
+<div class="range-card">
+  <div class="seg">
+    <a href="/summary?mode=month&value=${isMonth ? summary.value : (isRange ? summary.rangeTo : currentMonth())}&scope=${scope}" class="seg-item${isMonth ? " active" : ""}">按月</a>
+    <a href="/summary?mode=year&value=${isYear ? summary.value : (isRange ? summary.rangeTo.slice(0, 4) : summary.value.slice(0, 4))}&scope=${scope}" class="seg-item${isYear ? " active" : ""}">按年</a>
+    <a href="/summary?mode=range&from=${isRange ? summary.rangeFrom : (isYear ? summary.value + "-01" : summary.value)}&to=${isRange ? summary.rangeTo : (isYear ? summary.value + "-12" : summary.value)}&scope=${scope}" class="seg-item${isRange ? " active" : ""}">按区间</a>
+  </div>
+  <form class="range-form" method="get" action="/summary">
+    <input type="hidden" name="mode" value="${summary.mode}">
+    ${isRange
+      ? `<div class="range-inputs"><input type="month" name="from" value="${summary.rangeFrom}"><span class="range-sep">至</span><input type="month" name="to" value="${summary.rangeTo}"></div>`
+      : `<select class="range-select" name="value">${optionHtml}</select>`}
+    <button class="btn primary" type="submit">查看</button>
+  </form>
 </div>
-<div class="tabs">
-  <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=mine" class="${scope === "mine" ? "active" : ""}">我的开销</a>
-  <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=other" class="${scope === "other" ? "active" : ""}">对方的开销 · 只读</a>
-  <a href="/summary?mode=${summary.mode}&value=${summary.value}&scope=all" class="${scope === "all" ? "active" : ""}">全家开销 · 只读</a>
-</div>
-<form class="filters" method="get" action="/summary">
-  <input type="hidden" name="scope" value="${scope}">
-  <input type="hidden" name="mode" value="${summary.mode}">
-  <select name="value">${optionHtml}</select>
-  <button class="btn" type="submit">查看</button>
-</form>
 <div class="cards">
-  <div class="card-stat"><div class="label">记录笔数</div><div class="value">${summary.totalBills}</div><div class="sub">${esc(summary.value)}</div></div>
+  <div class="card-stat"><div class="label">记录笔数</div><div class="value">${summary.totalBills}</div><div class="sub">${esc(summary.label)}</div></div>
   <div class="card-stat"><div class="label">总金额</div><div class="value">${money(summary.totalCents)}</div><div class="sub">元</div></div>
   <div class="card-stat"><div class="label">待确认</div><div class="value">${summary.breakdown.PENDING.count}</div><div class="sub">${money(summary.breakdown.PENDING.totalCents)} 元</div></div>
   <div class="card-stat"><div class="label">已确认</div><div class="value">${summary.breakdown.CONFIRMED.count}</div><div class="sub">${money(summary.breakdown.CONFIRMED.totalCents)} 元</div></div>
 </div>
-<div class="grid-2 gap">
-  ${memberStatsTableHtml(summary)}
-  ${memberShareHtml(summary)}
-</div>
-${
-  isYear
-    ? `<h2>按月明细<span class="hint">点月份展开成员</span></h2>
-<div class="panel drill">${
-        summary.monthly.length
-          ? summary.monthly
-              .map(
-                (row) => `<button class="drill-row" type="button" data-url="/summary/drill?level=members&mode=month&value=${row.period}&scope=${scope}">
-      <span class="drill-name">${esc(row.period)}</span>
-      <span class="muted">${row.billCount} 笔</span>
-      <span class="num">${money(row.totalCents)} 元</span>
-      <span class="chev">›</span></button>`
-              )
-              .join("")
-          : `<div class="empty">${esc(summary.value)} 年还没有记录</div>`
-      }</div>`
-    : `<h2>成员明细<span class="hint">点成员展开账目</span></h2>
-<div class="panel drill">${memberRowsHtml(summary, scope)}</div>`
-}`;
+${memberShareHtml(summary)}
+${memberStatsHtml(summary, scope)}`;
 }
 
 // 按成员汇总行（点击后懒加载该成员的具体记录）
@@ -1178,7 +1175,7 @@ function memberRowsHtml(summary, scope) {
     row.totalCents += bill.amount_cents;
   }
   const rows = [...map.values()].sort((a, b) => b.totalCents - a.totalCents);
-  if (!rows.length) return `<div class="empty">${esc(summary.value)} 没有记录</div>`;
+  if (!rows.length) return `<div class="empty">${esc(summary.label)} 没有记录</div>`;
   return rows
     .map(
       (row) => `<button class="drill-row" type="button" data-url="/summary/drill?level=bills&mode=${summary.mode}&value=${summary.value}&scope=${scope}&uid=${row.id}">
@@ -1499,7 +1496,8 @@ const server = http.createServer(async (req, res) => {
     // 汇总下钻：先按成员，再按成员的具体账目，均为点击时懒加载
     if (pathname === "/summary/drill" && method === "GET") {
       const scope = parseScope(url);
-      const mode = url.searchParams.get("mode") === "year" ? "year" : "month";
+      const modeParam = url.searchParams.get('mode');
+      const mode = modeParam === 'month' ? 'month' : modeParam === 'range' ? 'range' : 'year';
       const value =
         url.searchParams.get("value") || (mode === "year" ? currentMonth().slice(0, 4) : currentMonth());
       const summary = await getSummary(mode, value, scope, user.id);
@@ -1511,12 +1509,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/summary" && method === "GET") {
-      const scope = parseScope(url);
-      const mode = url.searchParams.get("mode") === "month" ? "month" : "year";
-      const fallback = mode === "year" ? currentMonth().slice(0, 4) : currentMonth();
-      const value = url.searchParams.get("value") || url.searchParams.get("month") || fallback;
+      const scope = "all";
+      const modeParam = url.searchParams.get('mode');
+      const mode = modeParam === 'month' ? 'month' : modeParam === 'range' ? 'range' : 'year';
+      let value;
+      if (mode === 'range') {
+        let from = normalizeMonth(url.searchParams.get('from'), currentMonth().slice(0, 4) + '-01');
+        let to = normalizeMonth(url.searchParams.get('to'), currentMonth());
+        if (from > to) {
+          const swap = from;
+          from = to;
+          to = swap;
+        }
+        value = from + '~' + to;
+      } else {
+        const fallback = mode === 'year' ? currentMonth().slice(0, 4) : currentMonth();
+        value = url.searchParams.get('value') || url.searchParams.get('month') || fallback;
+      }
       let summary = await getSummary(mode, value, scope, user.id);
-      if (!summary.options.includes(value) && summary.options.length) {
+      if (mode !== 'range' && !summary.options.includes(value) && summary.options.length) {
         summary = await getSummary(mode, summary.options[0], scope, user.id);
       }
       return send(res, 200, layout(user, "summary", summaryPage(summary, scope), flash));
@@ -1524,8 +1535,9 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/summary/export" && method === "GET") {
       const scope = parseScope(url);
-      const mode = url.searchParams.get("mode") === "year" ? "year" : "month";
-      const fallback = mode === "year" ? currentMonth().slice(0, 4) : currentMonth();
+      const modeParam = url.searchParams.get('mode');
+      const mode = modeParam === 'month' ? 'month' : modeParam === 'range' ? 'range' : 'year';
+      const fallback = mode === 'range' ? currentMonth() + '~' + currentMonth() : mode === 'year' ? currentMonth().slice(0, 4) : currentMonth();
       const value = url.searchParams.get("value") || url.searchParams.get("month") || fallback;
       const summary = await getSummary(mode, value, scope, user.id);
       if (url.searchParams.get("group") === "detail") {
