@@ -1497,7 +1497,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/summary/drill" && method === "GET") {
       const scope = parseScope(url);
       const modeParam = url.searchParams.get('mode');
-      const mode = modeParam === 'month' ? 'month' : modeParam === 'range' ? 'range' : 'year';
+      const mode = modeParam === 'year' ? 'year' : modeParam === 'range' ? 'range' : 'month';
       const value =
         url.searchParams.get("value") || (mode === "year" ? currentMonth().slice(0, 4) : currentMonth());
       const summary = await getSummary(mode, value, scope, user.id);
@@ -1511,7 +1511,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/summary" && method === "GET") {
       const scope = "all";
       const modeParam = url.searchParams.get('mode');
-      const mode = modeParam === 'month' ? 'month' : modeParam === 'range' ? 'range' : 'year';
+      const mode = modeParam === 'year' ? 'year' : modeParam === 'range' ? 'range' : 'month';
       let value;
       if (mode === 'range') {
         let from = normalizeMonth(url.searchParams.get('from'), currentMonth().slice(0, 4) + '-01');
