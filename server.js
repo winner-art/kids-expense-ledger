@@ -260,16 +260,11 @@ function statsOf(bills) {
   };
 }
 
-async function listBills(uid, { status = "", period = "", keyword = "" } = {}) {
+async function listBills(uid, { status = "", period = "" } = {}) {
   const [bills, users] = await Promise.all([allBills(), listUsers()]);
-  const kw = keyword.replace(/[,%()*]/g, " ").trim().toLowerCase();
   const matched = bills.filter((bill) => {
     if (STATUS_LABELS[status] && bill.status !== status) return false;
     if (period && bill.period !== period) return false;
-    if (kw) {
-      const hay = `${bill.bill_no} ${bill.category} ${bill.remark || ""}`.toLowerCase();
-      if (!hay.includes(kw)) return false;
-    }
     return true;
   });
   // 最近创建的排在最前
@@ -277,15 +272,14 @@ async function listBills(uid, { status = "", period = "", keyword = "" } = {}) {
     String(b.created_at || "").localeCompare(String(a.created_at || "")) || b.id - a.id
   );
   const names = nameMap(users);
+  // 统计只算当前展示的月份，保证卡片数字和列表一致
+  const scoped = period ? bills.filter((bill) => bill.period === period) : bills;
   return {
     myBills: ordered.filter((bill) => bill.created_by_id === uid).map((bill) => withNames(bill, names)),
     otherBills: ordered.filter((bill) => bill.created_by_id !== uid).map((bill) => withNames(bill, names)),
-    familyBills: ordered.map((bill) => withNames(bill, names)),
     otherUser: users.find((user) => user.id !== uid) || null,
-    myStats: statsOf(bills.filter((bill) => bill.created_by_id === uid)),
-    otherStats: statsOf(bills.filter((bill) => bill.created_by_id !== uid)),
-    familyStats: statsOf(bills),
-    periods: [...new Set(bills.map((bill) => bill.period))].sort().reverse(),
+    myStats: statsOf(scoped.filter((bill) => bill.created_by_id === uid)),
+    otherStats: statsOf(scoped.filter((bill) => bill.created_by_id !== uid)),
   };
 }
 
@@ -615,7 +609,7 @@ function nav(user, active, q = "") {
   <nav>
     ${link("/bills", "bills", "开销记录")}
     ${link("/bills/new", "new", "记一笔")}
-    ${link("/summary", "summary", "汇总")}
+    ${link("/summary", "summary", "历史汇总")}
   </nav>
   <div class="who"><span>${esc(user.display_name)}</span>
     <a class="link" href="/password">改密码</a>
@@ -631,7 +625,7 @@ function tabbar(active, q = "") {
   return `<nav class="tabbar">
   ${item("/bills", "bills", "开销记录", `<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>`)}
   ${item("/bills/new", "new", "记一笔", `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`)}
-  ${item("/summary", "summary", "汇总", `<svg viewBox="0 0 24 24"><path d="M5 19V10M12 19V5M19 19v-6"/></svg>`)}
+  ${item("/summary", "summary", "历史汇总", `<svg viewBox="0 0 24 24"><path d="M5 19V10M12 19V5M19 19v-6"/></svg>`)}
 </nav>`;
 }
 
@@ -870,24 +864,21 @@ function statusCell(bill, tab) {
 
 function billsPage(data, filters) {
   const tab = filters.tab;
-  const rows = tab === "others" ? data.otherBills : tab === "family" ? data.familyBills : data.myBills;
-  const stats = tab === "others" ? data.otherStats : tab === "family" ? data.familyStats : data.myStats;
+  const rows = tab === "others" ? data.otherBills : data.myBills;
+  const stats = tab === "others" ? data.otherStats : data.myStats;
   const otherName = data.otherUser ? data.otherUser.display_name : "对方用户";
   const cards = [
     { label: "总数", value: stats.totalCount, sub: `${money(stats.totalCents)} 元`, filter: "" },
     {
       label: "待确认",
       value: stats.pendingCount,
-      sub: tab === "mine" ? "等待对方确认" : tab === "others" ? "待你确认" : "双方未核对",
+      sub: tab === "mine" ? "等待对方确认" : "待你确认",
       filter: "PENDING",
     },
     { label: "已确认", value: stats.confirmedCount, sub: "双方已核对", filter: "CONFIRMED" },
   ];
   const tabQuery = (tab) =>
-    `/bills?tab=${tab}` +
-    (filters.status ? `&status=${encodeURIComponent(filters.status)}` : "") +
-    (filters.period ? `&period=${encodeURIComponent(filters.period)}` : "") +
-    (filters.keyword ? `&keyword=${encodeURIComponent(filters.keyword)}` : "");
+    `/bills?tab=${tab}` + (filters.status ? `&status=${encodeURIComponent(filters.status)}` : "");
 
   const opsOf = (bill) => {
     if (tab === "mine") {
@@ -916,10 +907,10 @@ function billsPage(data, filters) {
         <td class="ops">${opsOf(bill)}</td></tr>`
         )
         .join("")
-    : `<tr><td colspan="8" class="empty">这里还没有记录</td></tr>`;
+    : `<tr><td colspan="8" class="empty">本月还没有记录</td></tr>`;
 
   return `
-<div class="page-head"><h1>开销记录</h1><a class="btn primary" href="/bills/new">+ 记一笔</a></div>
+<div class="page-head"><h1>开销记录(当前月)</h1><a class="btn primary" href="/bills/new">+ 记一笔</a></div>
 ${
   tab === "mine" && data.otherStats.pendingCount
     ? `<div class="inline-action"><a class="btn" href="/bills?tab=others&status=PENDING">${esc(otherName)}有 ${data.otherStats.pendingCount} 条记录待你确认 →</a></div>`
@@ -928,27 +919,14 @@ ${
 <div class="tabs">
   <a href="${tabQuery("mine")}" class="${tab === "mine" ? "active" : ""}">我的开销（${data.myStats.totalCount}）</a>
   <a href="${tabQuery("others")}" class="${tab === "others" ? "active" : ""}">${esc(otherName)}的开销（${data.otherStats.totalCount}）</a>
-  <a href="${tabQuery("family")}" class="${tab === "family" ? "active" : ""}">全家开销（${data.familyStats.totalCount}）</a>
 </div>
 <div class="cards">${cards
     .map(
       (card) => `<a class="card-stat ${filters.status === card.filter ? "on" : ""}"
-      href="/bills?tab=${filters.tab}&status=${card.filter}${filters.period ? `&period=${filters.period}` : ""}${filters.keyword ? `&keyword=${encodeURIComponent(filters.keyword)}` : ""}">
+      href="/bills?tab=${filters.tab}&status=${card.filter}${filters.period ? `&period=${filters.period}` : ""}">
       <div class="label">${card.label}</div><div class="value">${card.value}</div><div class="sub">${card.sub}</div></a>`
     )
     .join("")}</div>
-<form class="filters" method="get" action="/bills">
-  <input type="hidden" name="tab" value="${esc(filters.tab)}">
-  <select name="status"><option value="">全部状态</option>${Object.entries(STATUS_LABELS)
-    .map(([key, label]) => `<option value="${key}" ${filters.status === key ? "selected" : ""}>${label}</option>`)
-    .join("")}</select>
-  <select name="period"><option value="">全部月份</option>${data.periods
-    .map((period) => `<option value="${period}" ${filters.period === period ? "selected" : ""}>${period}</option>`)
-    .join("")}</select>
-  <input name="keyword" value="${esc(filters.keyword)}" placeholder="编号 / 类别 / 备注">
-  <button class="btn" type="submit">筛选</button>
-  ${filters.status || filters.period || filters.keyword ? `<a class="btn ghost" href="/bills?tab=${filters.tab}">清空</a>` : ""}
-</form>
 <div class="panel"><table class="cards-m bills-table">
   <thead><tr><th>编号</th><th>月份</th><th>类别</th><th class="num">金额(元)</th><th>状态</th><th>确认人</th><th>备注</th><th class="ops">操作</th></tr></thead>
   <tbody>${body}</tbody></table></div>`;
@@ -1160,7 +1138,8 @@ function summaryPage(summary, scope) {
   <div class="card-stat"><div class="label">已确认</div><div class="value">${summary.breakdown.CONFIRMED.count}</div><div class="sub">${money(summary.breakdown.CONFIRMED.totalCents)} 元</div></div>
 </div>
 ${memberShareHtml(summary)}
-${memberStatsHtml(summary, scope)}`;
+${memberStatsHtml(summary, scope)}
+`;
 }
 
 // 按成员汇总行（点击后懒加载该成员的具体记录）
@@ -1395,10 +1374,9 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/bills" && method === "GET") {
       const filters = {
-        tab: ["others", "family"].includes(url.searchParams.get("tab")) ? url.searchParams.get("tab") : "mine",
+        tab: url.searchParams.get("tab") === "others" ? "others" : "mine",
         status: url.searchParams.get("status") || "",
-        period: url.searchParams.get("period") || "",
-        keyword: (url.searchParams.get("keyword") || "").trim(),
+        period: url.searchParams.get("period") || currentMonth(),
       };
       const data = await listBills(user.id, filters);
       // 走进「对方的开销」就算浏览过对方的记录
@@ -1414,7 +1392,7 @@ const server = http.createServer(async (req, res) => {
       const payload = Object.fromEntries(form.entries());
       try {
         const bill = await createBill(user.id, payload);
-        return redirect(res, "/bills", `已保存 ${bill.bill_no}，等待对方确认`);
+        return redirect(res, `/bills?period=${bill.period}`, `已保存 ${bill.bill_no}，等待对方确认`);
       } catch (error) {
         if (error instanceof ServiceError) {
           return send(res, 200, layout(user, "new", billFormPage("记一笔", "/bills/new", payload, error.message), flash));
@@ -1453,7 +1431,7 @@ const server = http.createServer(async (req, res) => {
         const payload = Object.fromEntries(form.entries());
         try {
           await updateBill(id, user.id, payload);
-          return redirect(res, "/bills", "记录已更新");
+          return redirect(res, `/bills?period=${payload.period}`, "记录已更新");
         } catch (error) {
           if (error instanceof ServiceError) {
             return send(res, 200, layout(user, "bills", billFormPage("编辑记录", `/bills/${id}/edit`, payload, error.message), flash));
