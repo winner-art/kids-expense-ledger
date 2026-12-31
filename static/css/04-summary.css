@@ -1,0 +1,58 @@
+/* 历史汇总：成员开销占比环形图与时间范围选择 */
+
+/* 汇总页：成员开销占比环形图 */
+.split { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+.donut { position: relative; flex: 0 0 auto; width: 132px; height: 132px; border-radius: 50%; }
+.donut-hole {
+  position: absolute;
+  inset: 20%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.donut-label { font-size: 11px; color: var(--muted); }
+.donut-value { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.split-list { list-style: none; margin: 0; padding: 0; flex: 1 1 240px; display: grid; gap: 12px; }
+.split-item { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.split-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; }
+.split-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.split-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+.split-pct { width: 42px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.member-sub { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; color: var(--muted); }
+
+/* 成员统计面板头部（面板本身去掉内边距，让展开的账目铺满整行） */
+.panel-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); }
+.panel-head h2 { margin: 0; }
+.drill-row .drill-name { min-width: 0; }
+.drill-row .muted, .drill-row .num { white-space: nowrap; }
+
+@media (max-width: 560px) {
+  .split { gap: 16px; justify-content: center; }
+  .split-list { flex-basis: 100%; }
+}
+
+
+/* 汇总页：时间范围选择器（紧凑样式） */
+.range-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin-bottom: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.seg { display: inline-flex; gap: 2px; padding: 3px; background: #eef2f6; border-radius: 11px; }
+.seg-item { padding: 6px 14px; border-radius: 8px; font-size: 13px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.seg-item.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(20, 30, 40, 0.12); }
+.range-form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.range-inputs { display: flex; align-items: center; gap: 4px; }
+.range-sep { color: var(--muted); font-size: 12px; }
+.range-form .range-select, .range-form input[type=month] { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: #fff; font-size: 12px; color: var(--text); }
+.range-form input[type=month] { width: 126px; }
+.range-form .btn { height: 32px; padding: 0 12px; font-size: 12px; }
+@media (max-width: 560px) {
+  .range-card { flex-direction: column; align-items: stretch; }
+  .seg { justify-content: space-between; }
+  .seg-item { flex: 1; text-align: center; padding: 7px 8px; }
+  .range-form { justify-content: space-between; gap: 6px; }
+  .range-inputs { flex: 1; }
+  .range-form input[type=month] { flex: 1; width: auto; min-width: 0; }
+}

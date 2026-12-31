@@ -17,14 +17,28 @@
 
 - Node.js 20，**零依赖**：只用 `http` / `crypto` / `fs` 内置模块，没有 npm 包
 - 服务端直接拼 HTML 返回，无前端构建
+- 样式拆分在 `static/css/`，启动时按文件名顺序拼接成一份，浏览器仍只请求 `/static/style.css`
 - 数据存在 Supabase（PostgreSQL），通过其 REST 接口读写
 
 ## 目录
 
 ```
-server.js        全部代码：路由、页面、鉴权、业务逻辑、CSV 导出
-package.json     包信息（无 dependencies）
-static/style.css 样式
+server.js         启动入口与 HTTP 路由
+lib/config.js     环境变量与常量
+lib/util.js       通用工具（转义、金额、时区时间、月份）
+lib/db.js         Supabase REST 访问
+lib/store.js      数据缓存与成员/账单读取
+lib/auth.js       密码哈希与会话 Cookie
+lib/bills.js      账单业务逻辑与汇总统计
+lib/csv.js        CSV 导出
+lib/static.js     静态资源加载与样式拼接
+lib/http.js       HTTP 响应与表单读取
+views/layout.js   页面骨架、顶部导航、底部标签栏
+views/pages.js    登录注册、开销列表、表单、详情页
+views/summary.js  汇总统计、成员占比环形图、下钻明细
+views/client.js   客户端脚本（标签页预取与异步切换）
+static/css/       样式，按 01~04 顺序拼接后输出
+package.json      包信息（无 dependencies）
 ```
 
 ## 本地运行

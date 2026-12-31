@@ -1,0 +1,208 @@
+/* 手机与 PWA 适配：底部标签栏、窄屏布局 */
+
+/* 手机 App 底部标签栏：桌面版隐藏 */
+.tabbar { display: none; }
+
+@media (max-width: 760px) {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    font-size: 15px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* 顶部只保留标题与账号，导航交给底部标签栏 */
+  .topbar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 8px 12px;
+    height: auto;
+    min-height: 52px;
+    padding: 10px 16px;
+    padding-top: calc(10px + env(safe-area-inset-top));
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .topbar .brand { grid-column: 1; font-size: 16px; }
+  .topbar .who { grid-column: 2; justify-self: end; }
+  .topbar nav { display: none; }
+
+  .wrap {
+    padding: 16px;
+    padding-left: calc(16px + env(safe-area-inset-left));
+    padding-right: calc(16px + env(safe-area-inset-right));
+  }
+
+  .auth { margin: 24px 16px; padding: 20px; }
+  .auth form { margin: 16px 0 12px; }
+
+  /* 输入框小于 16px 会让 iOS 在聚焦时自动放大整页 */
+  input, select, textarea { font-size: 16px; }
+
+  .grid-2 { grid-template-columns: 1fr; gap: 12px; }
+
+  .detail { display: block; }
+  .detail dt { margin-top: 14px; font-size: 12px; }
+  .detail dt:first-child { margin-top: 0; }
+  .detail dd { margin: 2px 0 0; }
+  .detail .money { font-size: 20px; }
+
+  .cards { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .card-stat { padding: 12px 14px; border-radius: 14px; }
+  .card-stat .value { font-size: 20px; }
+
+  .page-head { gap: 10px; }
+  .page-head > .btn { width: 100%; text-align: center; }
+
+  .tabs a { flex: 1 1 auto; text-align: center; }
+
+  .filters { gap: 8px; }
+  .filters select, .filters input[name="keyword"] { flex: 1 1 100%; min-width: 0; }
+  .filters .btn { flex: 1 1 auto; }
+
+  .btn { padding: 10px 16px; min-height: 44px; }
+  .btn.small { min-height: 34px; padding: 6px 12px; }
+  .row-actions .btn, .inline-action .btn { flex: 1 1 auto; text-align: center; }
+
+  .panel { border-radius: 14px; }
+
+  /* 下钻明细：手机上收窄列宽，六列按比例分配 */
+  .mini-table th, .mini-table td { padding: 8px 4px; }
+  .mini-table th:nth-child(1), .mini-table td:nth-child(1) { width: 26%; }
+  .mini-table th:nth-child(2), .mini-table td:nth-child(2) { width: 14%; }
+  .mini-table th:nth-child(3), .mini-table td:nth-child(3) { width: 17%; }
+  .mini-table th:nth-child(4), .mini-table td:nth-child(4) { width: 17%; }
+  .mini-table th:nth-child(5), .mini-table td:nth-child(5) { width: 13%; }
+  .mini-table th:nth-child(6), .mini-table td:nth-child(6) { width: 13%; }
+
+  /* 表格在手机上改成卡片，避免多列被挤成竖排字 */
+  .cards-m thead { display: none; }
+  .cards-m, .cards-m tbody, .cards-m tr, .cards-m td { display: block; width: 100%; }
+  .cards-m tr { padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .cards-m tr:last-child { border-bottom: none; }
+  .cards-m td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding: 4px 0;
+    border: none;
+    text-align: right;
+  }
+  .cards-m td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .cards-m td.num { text-align: right; }
+  .cards-m td.remark { max-width: none; white-space: normal; text-overflow: clip; overflow: visible; }
+  .cards-m td.ops { text-align: right; padding-top: 10px; }
+  .cards-m td.ops::before { content: ""; }
+  .cards-m td.ops > * { margin-left: 8px; }
+  .cards-m td.ops > *:first-child { margin-left: 0; }
+  .cards-m td .bar { flex: 1 1 100%; margin-top: 4px; }
+  .cards-m td.empty { text-align: center; justify-content: center; }
+}
+
+/* 手机端与 PWA 独立模式：底部「开销记录 / 记一笔 / 历史汇总」始终吸底 */
+@media (max-width: 760px), (display-mode: standalone) {
+  .tabbar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 100;
+    transform: translateZ(0); /* iOS PWA 滚动时保持吸底，避免抖动 */
+    background: rgba(255, 255, 255, 0.94);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
+    border-top: 1px solid rgba(15, 23, 42, 0.08);
+    box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.05);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .tabbar a {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 56px;
+    padding: 6px 4px;
+    font-size: 11px;
+    line-height: 1.2;
+    color: var(--muted);
+    text-decoration: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tabbar a:hover { text-decoration: none; }
+  .tabbar a:active { opacity: 0.6; }
+  .tabbar svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  /* 两侧标签选中时图标带柔和底色 */
+  .tabbar a.active:not(:nth-child(2)) { color: var(--brand-dark); font-weight: 600; }
+  .tabbar a.active:not(:nth-child(2)) svg {
+    width: 30px;
+    height: 30px;
+    padding: 4px;
+    background: var(--brand-soft);
+    border-radius: 10px;
+    stroke-width: 2.1;
+  }
+  /* 中间「记一笔」做成圆形主按钮，突出核心操作 */
+  .tabbar a:nth-child(2) {
+    padding: 1px 4px;
+    color: var(--brand-dark);
+    font-weight: 500;
+  }
+  .tabbar a:nth-child(2) svg {
+    box-sizing: content-box;
+    padding: 11px;
+    border-radius: 50%;
+    background: var(--brand);
+    color: #fff;
+    stroke-width: 2.4;
+    box-shadow: 0 4px 12px rgba(11, 158, 90, 0.32);
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .tabbar a:nth-child(2).active svg,
+  .tabbar a:nth-child(2):active svg {
+    background: var(--brand-dark);
+    box-shadow: 0 3px 8px rgba(8, 122, 69, 0.38);
+  }
+
+  .wrap { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
+
+/* 宽屏 PWA（平板 / 桌面独立窗口）：导航交给底部栏，顶部只留标题与账号 */
+@media (display-mode: standalone) and (min-width: 761px) {
+  .topbar nav { display: none; }
+  .topbar .who { margin-left: auto; }
+}
+
+/* 更窄的屏幕：月份由外层逐级展开已能确定，隐藏该列保证其余列不被挤压 */
+@media (max-width: 479px) {
+  .mini-table { font-size: 11.5px; }
+  .mini-table th:nth-child(1), .mini-table td:nth-child(1) { width: 28%; }
+  .mini-table th:nth-child(2), .mini-table td:nth-child(2) { display: none; }
+  .mini-table th:nth-child(3), .mini-table td:nth-child(3) { width: 20%; }
+  .mini-table th:nth-child(4), .mini-table td:nth-child(4) { width: 19%; }
+  .mini-table th:nth-child(5), .mini-table td:nth-child(5) { width: 15%; }
+  .mini-table th:nth-child(6), .mini-table td:nth-child(6) { width: 18%; }
+}

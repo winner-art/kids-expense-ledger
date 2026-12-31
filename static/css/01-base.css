@@ -1,0 +1,119 @@
+/* 基础：变量、重置、全局反馈、下钻与骨架屏 */
+
+:root {
+  --brand: #0b9e5a;
+  --brand-dark: #087a45;
+  --brand-soft: #e8f7ef;
+  --text: #1f2933;
+  --muted: #6b7280;
+  --border: #e3e6ea;
+  --surface: #ffffff;
+  --bg: #f6f7f9;
+  --danger: #d64545;
+  --warn: #b7791f;
+}
+
+* { box-sizing: border-box; }
+
+/* 点击后立刻出现的顶部进度条，避免等待时以为卡死 */
+html::after {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 0;
+  background: var(--brand);
+  opacity: 0;
+  z-index: 999;
+  transition: width 0.45s ease-out, opacity 0.15s;
+}
+html.navigating::after { width: 82%; opacity: 1; }
+
+/* 手指按下即时反馈 */
+.tabbar a:active, .topbar nav a:active { opacity: 0.45; }
+.tabbar a, .topbar nav a { transition: opacity 0.1s; }
+
+/* 汇总页下钻 */
+.hint { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+.panel.drill { padding: 0; overflow: hidden; }
+.drill-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.drill-row:last-child { border-bottom: 0; }
+.drill-row:active { background: var(--brand-soft); }
+.drill-row .drill-name { flex: 1; font-weight: 500; }
+.drill-row .num { font-variant-numeric: tabular-nums; }
+.drill-row .chev { color: var(--muted); transition: transform 0.15s; }
+.drill-row.open .chev { transform: rotate(90deg); }
+.drill-box { padding: 4px 12px 10px; background: #fbfcfd; border-bottom: 1px solid var(--border); }
+.drill-box .drill-row { padding: 12px 4px; background: transparent; }
+.drill-box .drill-box { padding: 0 0 8px 12px; background: transparent; border-bottom: 0; }
+.drill-box .empty { padding: 12px 4px; }
+
+/* 下钻明细：一行一条记录，列宽固定，表头与内容严格对齐 */
+.mini-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.mini-table th {
+  padding: 8px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.mini-table td {
+  padding: 9px 6px;
+  border-bottom: 1px dashed var(--border);
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-table tbody tr:last-child td { border-bottom: 0; }
+/* 表头与数值同为右对齐，避免金额列看起来是斜的 */
+.mini-table th.num, .mini-table td.num { text-align: right; }
+/* 前五列固定宽度，备注列吃掉剩余空间 */
+.mini-table th:nth-child(1), .mini-table td:nth-child(1) { width: 132px; }
+.mini-table th:nth-child(2), .mini-table td:nth-child(2) { width: 88px; }
+.mini-table th:nth-child(3), .mini-table td:nth-child(3) { width: 96px; }
+.mini-table th:nth-child(4), .mini-table td:nth-child(4) { width: 100px; }
+.mini-table th:nth-child(5), .mini-table td:nth-child(5) { width: 80px; }
+.mini-table td:nth-child(1) a { font-weight: 600; }
+.mini-table td:nth-child(2) { color: var(--muted); }
+.mini-table td:nth-child(4) { font-variant-numeric: tabular-nums; }
+.mini-table td:nth-child(5) .badge { font-size: 11px; padding: 2px 6px; }
+.mini-table td:nth-child(6) { color: var(--muted); }
+
+/* 切换页面时的骨架占位 */
+.skeleton { padding: 10px 0; }
+.skeleton i {
+  display: block;
+  height: 16px;
+  margin: 14px 0;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #eceff3 25%, #f7f8fa 37%, #eceff3 63%);
+  background-size: 400% 100%;
+  animation: skeleton-shine 1.2s ease infinite;
+}
+@keyframes skeleton-shine {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
