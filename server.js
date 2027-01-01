@@ -195,13 +195,13 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/bills" && method === "GET") {
       const filters = {
-        tab: url.searchParams.get("tab") === "others" ? "others" : "mine",
+        uid: user.id,
         status: url.searchParams.get("status") || "",
         period: url.searchParams.get("period") || currentMonth(),
       };
-      const data = await listBills(user.id, filters);
-      // 走进「对方的开销」就算浏览过对方的记录
-      if (filters.tab === "others") await markAllViewed(user.id);
+      const data = await listBills(filters);
+      // 列表同时展示双方记录，进入列表即算浏览过对方的记录
+      await markAllViewed(user.id);
       return send(res, 200, layout(user, "bills", billsPage(data, filters), flash));
     }
 
@@ -264,7 +264,7 @@ const server = http.createServer(async (req, res) => {
       if (action === "/confirm" && method === "POST") {
         try {
           await confirmBill(id, user.id);
-          return redirect(res, "/bills?tab=others", "已确认");
+          return redirect(res, "/bills", "已确认");
         } catch (error) {
           if (error instanceof ServiceError) return redirect(res, "/bills", error.message, "error");
           throw error;

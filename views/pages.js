@@ -37,10 +37,10 @@ const registerClosedPage = (count) => `<div class="auth">
   <p style="margin-top:20px"><a class="btn primary" href="/login">去登录</a></p>
 </div>`;
 
-// 我的开销里额外显示对方是否点开看过这条记录
-function statusCell(bill, tab) {
+// 自己记录的行额外显示对方是否点开看过
+function statusCell(bill, isOwner) {
   const badge = `<span class="badge ${bill.status.toLowerCase()}">${STATUS_LABELS[bill.status] || bill.status}</span>`;
-  if (tab !== "mine") return badge;
+  if (!isOwner) return badge;
   const seen = bill.viewed_at
     ? `<span class="seen on">已浏览</span>`
     : `<span class="seen">未浏览</span>`;
@@ -48,31 +48,23 @@ function statusCell(bill, tab) {
 }
 
 function billsPage(data, filters) {
-  const tab = filters.tab;
-  const rows = tab === "others" ? data.otherBills : data.myBills;
-  const stats = tab === "others" ? data.otherStats : data.myStats;
-  const otherName = data.otherUser ? data.otherUser.display_name : "对方用户";
+  const rows = data.bills;
+  const stats = data.stats;
+  const isMine = (bill) => bill.created_by_id === filters.uid;
   const cards = [
     { label: "总数", value: stats.totalCount, sub: `${money(stats.totalCents)} 元`, filter: "" },
-    {
-      label: "待确认",
-      value: stats.pendingCount,
-      sub: tab === "mine" ? "等待对方确认" : "待你确认",
-      filter: "PENDING",
-    },
+    { label: "待确认", value: stats.pendingCount, sub: "等待确认", filter: "PENDING" },
     { label: "已确认", value: stats.confirmedCount, sub: "双方已核对", filter: "CONFIRMED" },
   ];
-  const tabQuery = (tab) =>
-    `/bills?tab=${tab}` + (filters.status ? `&status=${encodeURIComponent(filters.status)}` : "");
 
   const opsOf = (bill) => {
-    if (tab === "mine") {
+    if (isMine(bill)) {
       return bill.status === "PENDING"
         ? `<a class="btn small" href="/bills/${bill.id}/edit">编辑</a>
            <form method="post" action="/bills/${bill.id}/delete" onsubmit="return confirm('确定删除这条记录？');"><button class="btn small danger" type="submit">删除</button></form>`
         : "";
     }
-    if (tab === "others" && bill.status === "PENDING") {
+    if (bill.status === "PENDING") {
       return `<form method="post" action="/bills/${bill.id}/confirm" onsubmit="return confirm('确认这条记录无误？');"><button class="btn small primary" type="submit">确认</button></form>`;
     }
     return "";
@@ -86,34 +78,26 @@ function billsPage(data, filters) {
         <td data-label="月份">${esc(bill.period)}</td>
         <td data-label="类别">${esc(bill.category)}</td>
         <td class="num" data-label="金额(元)">${money(bill.amount_cents)}</td>
-        <td data-label="状态">${statusCell(bill, tab)}</td>
+        <td data-label="状态">${statusCell(bill, isMine(bill))}</td>
+        <td data-label="记录人">${esc(bill.creator_name || "—")}</td>
         <td data-label="确认人">${esc(bill.confirmer_name || "—")}</td>
         <td class="remark" data-label="备注" title="${esc(bill.remark || "")}">${esc(bill.remark || "—")}</td>
         <td class="ops">${opsOf(bill)}</td></tr>`
         )
         .join("")
-    : `<tr><td colspan="8" class="empty">本月还没有记录</td></tr>`;
+    : `<tr><td colspan="9" class="empty">本月还没有记录</td></tr>`;
 
   return `
 <div class="page-head"><h1>开销记录(当前月)</h1><a class="btn primary" href="/bills/new">+ 记一笔</a></div>
-${
-  tab === "mine" && data.otherStats.pendingCount
-    ? `<div class="inline-action"><a class="btn" href="/bills?tab=others&status=PENDING">${esc(otherName)}有 ${data.otherStats.pendingCount} 条记录待你确认 →</a></div>`
-    : ""
-}
-<div class="tabs">
-  <a href="${tabQuery("mine")}" class="${tab === "mine" ? "active" : ""}">我的开销（${data.myStats.totalCount}）</a>
-  <a href="${tabQuery("others")}" class="${tab === "others" ? "active" : ""}">${esc(otherName)}的开销（${data.otherStats.totalCount}）</a>
-</div>
 <div class="cards">${cards
     .map(
       (card) => `<a class="card-stat ${filters.status === card.filter ? "on" : ""}"
-      href="/bills?tab=${filters.tab}&status=${card.filter}${filters.period ? `&period=${filters.period}` : ""}">
+      href="/bills?status=${card.filter}${filters.period ? `&period=${filters.period}` : ""}">
       <div class="label">${card.label}</div><div class="value">${card.value}</div><div class="sub">${card.sub}</div></a>`
     )
     .join("")}</div>
 <div class="panel"><table class="cards-m bills-table">
-  <thead><tr><th>编号</th><th>月份</th><th>类别</th><th class="num">金额(元)</th><th>状态</th><th>确认人</th><th>备注</th><th class="ops">操作</th></tr></thead>
+  <thead><tr><th>编号</th><th>月份</th><th>类别</th><th class="num">金额(元)</th><th>状态</th><th>记录人</th><th>确认人</th><th>备注</th><th class="ops">操作</th></tr></thead>
   <tbody>${body}</tbody></table></div>`;
 }
 
