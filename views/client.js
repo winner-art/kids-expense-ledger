@@ -21,6 +21,7 @@ function routerScript() {
     if (path.indexOf("/bills/new") === 0) return "new";
     if (path.indexOf("/bills") === 0) return "bills";
     if (path.indexOf("/summary") === 0) return "summary";
+    if (path.indexOf("/family") === 0) return "family";
     return "";
   }
 

@@ -20,11 +20,12 @@
  */
 
 const http = require("node:http");
-const { PORT, HOST, MAX_USERS, COOKIE_NAME } = require("./lib/config");
+const { PORT, HOST, COOKIE_NAME, LOCAL_DB } = require("./lib/config");
 const { q, ServiceError, money, currentMonth, normalizeMonth } = require("./lib/util");
 const { rest } = require("./lib/db");
 const { hashPassword, verifyPassword, currentUser } = require("./lib/auth");
-const { listUsers, invalidateUsers } = require("./lib/store");
+const { familyMembers, invalidateUsers } = require("./lib/store");
+const { getFamily, createFamily, joinFamily, leaveFamily } = require("./lib/family");
 const {
   listBills,
   getBill,
@@ -33,6 +34,7 @@ const {
   deleteBill,
   markViewed,
   markAllViewed,
+  viewersOf,
   confirmBill,
   parseScope,
   getSummary,
@@ -44,13 +46,13 @@ const { layout } = require("./views/layout");
 const {
   loginPage,
   registerPage,
-  registerClosedPage,
   billsPage,
   billFormPage,
   passwordPage,
   billDetailPage,
 } = require("./views/pages");
 const { summaryPage, memberRowsHtml, billRowsHtml } = require("./views/summary");
+const { familyPage } = require("./views/family");
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://local");
@@ -120,12 +122,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/register") {
       if (user) return redirect(res, "/bills");
-      const users = await listUsers();
-      const closed = users.length >= MAX_USERS;
       if (method === "POST") {
-        if (closed) {
-          return send(res, 200, layout(null, "", registerClosedPage(users.length), flash));
-        }
         const form = await readForm(req);
         const username = String(form.get("username") || "").trim();
         const displayName = String(form.get("display_name") || "").trim();
@@ -139,28 +136,69 @@ const server = http.createServer(async (req, res) => {
           if (existing.length) error = "该用户名已被使用";
         }
         if (error) return send(res, 200, layout(null, "", registerPage(error), flash));
-        // 插入前再确认一次名额，避免并发注册超过上限
-        const latest = await listUsers();
-        if (latest.length >= MAX_USERS) {
-          return send(res, 200, layout(null, "", registerClosedPage(latest.length), flash));
-        }
         const rows = await rest("users", "", {
           method: "POST",
           prefer: "return=representation",
           body: { username, display_name: displayName, password_hash: hashPassword(password) },
         });
         invalidateUsers();
-        res.writeHead(302, { Location: "/bills?flash=" + encodeURIComponent("注册成功，已为你登录") + "&ft=ok", ...setSession(res, rows[0].id) });
+        res.writeHead(302, {
+          Location: "/family?flash=" + encodeURIComponent("注册成功，请先创建或加入一个家庭") + "&ft=ok",
+          ...setSession(res, rows[0].id),
+        });
         return res.end();
       }
-      if (closed) return send(res, 200, layout(null, "", registerClosedPage(users.length), flash));
       return send(res, 200, layout(null, "", registerPage(null), flash));
     }
 
     if (!user) return redirect(res, "/login");
 
-    // 页面允许浏览器短暂缓存，配合标签页预取实现秒开；有 flash 的跳转结果不缓存
-    res.cacheable = method === "GET" && !url.searchParams.has("flash");
+    if (pathname === "/family" && method === "GET") {
+      const family = await getFamily(user.family_id);
+      const members = family ? await familyMembers(family.id) : [];
+      return send(res, 200, layout(user, "family", familyPage(family, members, user), flash));
+    }
+
+    if (pathname === "/family/create" && method === "POST") {
+      const form = await readForm(req);
+      try {
+        const family = await createFamily(user.id, form.get("name"));
+        return redirect(res, "/family", `家庭「${family.name}」已创建，把邀请码发给家人吧`);
+      } catch (error) {
+        if (error instanceof ServiceError) return redirect(res, "/family", error.message, "error");
+        throw error;
+      }
+    }
+
+    if (pathname === "/family/join" && method === "POST") {
+      const form = await readForm(req);
+      try {
+        const family = await joinFamily(user.id, form.get("code"));
+        return redirect(res, "/bills", `已加入「${family.name}」`);
+      } catch (error) {
+        if (error instanceof ServiceError) return redirect(res, "/family", error.message, "error");
+        throw error;
+      }
+    }
+
+    if (pathname === "/family/leave" && method === "POST") {
+      try {
+        await leaveFamily(user.id);
+        return redirect(res, "/family", "已退出家庭");
+      } catch (error) {
+        if (error instanceof ServiceError) return redirect(res, "/family", error.message, "error");
+        throw error;
+      }
+    }
+
+    // 没有家庭时，先引导去创建或加入家庭
+    if (!user.family_id && pathname !== "/password" && pathname !== "/logout") {
+      return redirect(res, "/family", "先创建或加入一个家庭，才能记账和看汇总");
+    }
+
+    // 账目随时会增删，页面一律不交给浏览器缓存，避免切换标签/筛选时看到旧数据；
+    // 秒开由客户端内存缓存与标签页预取承担（views/client.js）
+    res.cacheable = false;
 
     if (pathname === "/logout" && method === "POST") {
       res.writeHead(302, {
@@ -196,12 +234,14 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/bills" && method === "GET") {
       const filters = {
         uid: user.id,
+        familyId: user.family_id,
+        who: url.searchParams.get("who") || "me",
         status: url.searchParams.get("status") || "",
         period: url.searchParams.get("period") || currentMonth(),
       };
       const data = await listBills(filters);
-      // 列表同时展示双方记录，进入列表即算浏览过对方的记录
-      await markAllViewed(user.id);
+      // 列表同时展示全家记录，进入列表即算浏览过别人记的账
+      await markAllViewed(user.id, user.family_id);
       return send(res, 200, layout(user, "bills", billsPage(data, filters), flash));
     }
 
@@ -212,8 +252,8 @@ const server = http.createServer(async (req, res) => {
       const form = await readForm(req);
       const payload = Object.fromEntries(form.entries());
       try {
-        const bill = await createBill(user.id, payload);
-        return redirect(res, `/bills?period=${bill.period}`, `已保存 ${bill.bill_no}，等待对方确认`);
+        const bill = await createBill(user.id, payload, user.family_id);
+        return redirect(res, `/bills?period=${bill.period}`, `已保存 ${bill.bill_no}，等待家人确认`);
       } catch (error) {
         if (error instanceof ServiceError) {
           return send(res, 200, layout(user, "new", billFormPage("记一笔", "/bills/new", payload, error.message), flash));
@@ -230,7 +270,7 @@ const server = http.createServer(async (req, res) => {
       if (action === "/edit") {
         if (method === "GET") {
           try {
-            const bill = await getBill(id);
+            const bill = await getBill(id, user.family_id);
             if (bill.created_by_id !== user.id) return redirect(res, "/bills", "只能编辑自己创建的开销记录", "error");
             if (bill.status !== "PENDING") return redirect(res, `/bills/${id}`, "该记录已被确认，不能再编辑", "error");
             return send(
@@ -251,7 +291,7 @@ const server = http.createServer(async (req, res) => {
         const form = await readForm(req);
         const payload = Object.fromEntries(form.entries());
         try {
-          await updateBill(id, user.id, payload);
+          await updateBill(id, user.id, payload, user.family_id);
           return redirect(res, `/bills?period=${payload.period}`, "记录已更新");
         } catch (error) {
           if (error instanceof ServiceError) {
@@ -263,7 +303,7 @@ const server = http.createServer(async (req, res) => {
 
       if (action === "/confirm" && method === "POST") {
         try {
-          await confirmBill(id, user.id);
+          await confirmBill(id, user.id, user.family_id);
           return redirect(res, "/bills", "已确认");
         } catch (error) {
           if (error instanceof ServiceError) return redirect(res, "/bills", error.message, "error");
@@ -273,7 +313,7 @@ const server = http.createServer(async (req, res) => {
 
       if (action === "/delete" && method === "POST") {
         try {
-          await deleteBill(id, user.id);
+          await deleteBill(id, user.id, user.family_id);
           return redirect(res, "/bills", "记录已删除");
         } catch (error) {
           if (error instanceof ServiceError) return redirect(res, "/bills", error.message, "error");
@@ -283,8 +323,10 @@ const server = http.createServer(async (req, res) => {
 
       if (!action && method === "GET") {
         try {
-          const bill = await markViewed(await getBill(id), user.id);
-          return send(res, 200, layout(user, "bills", billDetailPage(bill, user), flash));
+          const bill = await markViewed(await getBill(id, user.family_id), user.id);
+          const viewers = await viewersOf(bill);
+          const members = await familyMembers(user.family_id);
+          return send(res, 200, layout(user, "bills", billDetailPage(bill, user, viewers, members.length), flash));
         } catch (error) {
           if (error instanceof ServiceError) return redirect(res, "/bills", error.message, "error");
           throw error;
@@ -299,7 +341,7 @@ const server = http.createServer(async (req, res) => {
       const mode = modeParam === 'year' ? 'year' : modeParam === 'range' ? 'range' : 'month';
       const value =
         url.searchParams.get("value") || (mode === "year" ? currentMonth().slice(0, 4) : currentMonth());
-      const summary = await getSummary(mode, value, scope, user.id);
+      const summary = await getSummary(mode, value, scope, user.id, user.family_id);
       // 下钻内容是实时数据，禁止浏览器缓存，避免删改后还看到旧账目
       const noStore = { "Cache-Control": "no-store" };
       if (url.searchParams.get("level") === "bills") {
@@ -327,9 +369,9 @@ const server = http.createServer(async (req, res) => {
         const fallback = mode === 'year' ? currentMonth().slice(0, 4) : currentMonth();
         value = url.searchParams.get('value') || url.searchParams.get('month') || fallback;
       }
-      let summary = await getSummary(mode, value, scope, user.id);
+      let summary = await getSummary(mode, value, scope, user.id, user.family_id);
       if (mode !== 'range' && !summary.options.includes(value) && summary.options.length) {
-        summary = await getSummary(mode, summary.options[0], scope, user.id);
+        summary = await getSummary(mode, summary.options[0], scope, user.id, user.family_id);
       }
       return send(res, 200, layout(user, "summary", summaryPage(summary, scope), flash));
     }
@@ -340,7 +382,7 @@ const server = http.createServer(async (req, res) => {
       const mode = modeParam === 'month' ? 'month' : modeParam === 'range' ? 'range' : 'year';
       const fallback = mode === 'range' ? currentMonth() + '~' + currentMonth() : mode === 'year' ? currentMonth().slice(0, 4) : currentMonth();
       const value = url.searchParams.get("value") || url.searchParams.get("month") || fallback;
-      const summary = await getSummary(mode, value, scope, user.id);
+      const summary = await getSummary(mode, value, scope, user.id, user.family_id);
       if (url.searchParams.get("group") === "detail") {
         return sendCsv(res, monthlyDetailCsv(summary.bills), `bills-${value}-${scope}.csv`);
       }
@@ -362,5 +404,5 @@ loadCss();
 loadFavicon();
 loadIcons();
 server.listen(PORT, HOST, () => {
-  console.log(`孩子开销账本已启动：http://${HOST}:${PORT}`);
+  console.log(`孩子开销账本已启动：http://${HOST}:${PORT}（数据源：${LOCAL_DB ? "本地 JSON" : "Supabase"}）`);
 });

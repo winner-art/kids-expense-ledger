@@ -156,8 +156,8 @@
     stroke-linejoin: round;
   }
   /* 两侧标签选中时图标带柔和底色 */
-  .tabbar a.active:not(:nth-child(2)) { color: var(--brand-dark); font-weight: 600; }
-  .tabbar a.active:not(:nth-child(2)) svg {
+  .tabbar a.active:not(:nth-child(3)) { color: var(--brand-dark); font-weight: 600; }
+  .tabbar a.active:not(:nth-child(3)) svg {
     width: 30px;
     height: 30px;
     padding: 4px;
@@ -166,12 +166,12 @@
     stroke-width: 2.1;
   }
   /* 中间「记一笔」做成圆形主按钮，突出核心操作 */
-  .tabbar a:nth-child(2) {
+  .tabbar a:nth-child(3) {
     padding: 1px 4px;
     color: var(--brand-dark);
     font-weight: 500;
   }
-  .tabbar a:nth-child(2) svg {
+  .tabbar a:nth-child(3) svg {
     box-sizing: content-box;
     padding: 11px;
     border-radius: 50%;
@@ -181,8 +181,8 @@
     box-shadow: 0 4px 12px rgba(11, 158, 90, 0.32);
     transition: background 0.15s, box-shadow 0.15s;
   }
-  .tabbar a:nth-child(2).active svg,
-  .tabbar a:nth-child(2):active svg {
+  .tabbar a:nth-child(3).active svg,
+  .tabbar a:nth-child(3):active svg {
     background: var(--brand-dark);
     box-shadow: 0 3px 8px rgba(8, 122, 69, 0.38);
   }

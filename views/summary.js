@@ -1,7 +1,18 @@
 /** 页面：汇总统计、成员占比图、下钻明细 */
 const { STATUS_LABELS } = require("../lib/config");
 const { esc, money, currentMonth } = require("../lib/util");
-const MEMBER_COLORS = ["#0b9e5a", "#2f9bd6", "#c9a227", "#8b5cf6"];
+const MEMBER_COLORS = [
+  "#0b9e5a",
+  "#2f9bd6",
+  "#c9a227",
+  "#8b5cf6",
+  "#e07a5f",
+  "#3d9970",
+  "#7d8cc4",
+  "#c46ba0",
+  "#5b8c5a",
+  "#9a6b3f",
+];
 
 // 按用户 id 固定配色，保证统计表与环形图颜色一致
 function memberColorMap(rows) {

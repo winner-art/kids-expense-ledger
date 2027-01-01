@@ -218,6 +218,21 @@ td.ops .btn { display: inline-block; vertical-align: middle; min-width: 56px; te
 .bar { height: 4px; background: #eef0f3; border-radius: 999px; margin-top: 6px; overflow: hidden; }
 .bar span { display: block; height: 100%; background: var(--brand); border-radius: 999px; }
 
+/* 家庭邀请码：大号等宽字体，方便念给家人或手抄 */
+.invite-code {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 4px;
+  text-align: center;
+  user-select: all;
+}
+
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .grid-2.gap { gap: 16px; }
 .grid-2 > .panel { margin-bottom: 0; }

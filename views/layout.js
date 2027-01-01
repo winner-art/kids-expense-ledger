@@ -16,6 +16,7 @@ function nav(user, active, q = "") {
     ${link("/bills", "bills", "开销记录")}
     ${link("/bills/new", "new", "记一笔")}
     ${link("/summary", "summary", "历史汇总")}
+    ${link("/family", "family", "家庭")}
   </nav>
   <div class="who"><span>${esc(user.display_name)}</span>
     <a class="link" href="/password">改密码</a>
@@ -30,8 +31,9 @@ function tabbar(active, q = "") {
     `<a href="${href}${q}" class="${active === key ? "active" : ""}">${icon}<span>${label}</span></a>`;
   return `<nav class="tabbar">
   ${item("/bills", "bills", "开销记录", `<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>`)}
-  ${item("/bills/new", "new", "记一笔", `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`)}
   ${item("/summary", "summary", "历史汇总", `<svg viewBox="0 0 24 24"><path d="M5 19V10M12 19V5M19 19v-6"/></svg>`)}
+  ${item("/bills/new", "new", "记一笔", `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`)}
+  ${item("/family", "family", "家庭", `<svg viewBox="0 0 24 24"><path d="M15 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1"/><circle cx="9" cy="7" r="3.2"/><path d="M17.5 13.2a3.6 3.6 0 0 0 0-6.4"/><path d="M21 19v-1a3.6 3.6 0 0 0-2.4-3.3"/></svg>`)}
 </nav>`;
 }
 
@@ -49,7 +51,7 @@ function layout(user, active, content, flash) {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="开销账本">
-<link rel="stylesheet" href="/static/style.css?v=28"></head><body>
+<link rel="stylesheet" href="/static/style.css?v=30"></head><body>
 ${user ? nav(user, active, q) : ""}
 <main class="wrap">${flashHtml(flash)}${content}</main>
 ${user ? tabbar(active, q) : ""}
