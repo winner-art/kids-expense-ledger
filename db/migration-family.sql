@@ -35,21 +35,43 @@ create index if not exists bill_views_bill_idx on bill_views (bill_id);
 do $$
 declare fid bigint;
 begin
-  if not exists (select 1 from families) then
+  select id into fid from families order by id limit 1;
+
+  -- 家庭表为空就建一个（重复执行不会重复建）
+  if fid is null then
     insert into families (name, invite_code)
     values ('妞妞家', 'KIDS2026')
     returning id into fid;
-
-    update users set family_id = fid where family_id is null;
-    update bills set family_id = fid where family_id is null;
   end if;
+
+  -- 没有归属、或指向已不存在的家庭，统一收回到这个家庭
+  update users set family_id = fid
+   where family_id is null or family_id not in (select id from families);
+  update bills set family_id = fid
+   where family_id is null or family_id not in (select id from families);
 end $$;
 
--- 7. 放开服务端访问（项目目前用 Supabase 发布键直连 REST，与现有两张表保持一致）
-alter table families disable row level security;
-alter table bill_views disable row level security;
+-- 7. 放开服务端访问：关掉 RLS，并额外加一条放行策略（双重保险，任一生效即可读）
+alter table public.families disable row level security;
+alter table public.bill_views disable row level security;
 
--- 8. 自检：应看到 families 1 行、users 全部有 family_id、bills 全部有 family_id
+drop policy if exists families_allow_all on public.families;
+create policy families_allow_all on public.families
+  for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists bill_views_allow_all on public.bill_views;
+create policy bill_views_allow_all on public.bill_views
+  for all to anon, authenticated using (true) with check (true);
+
+-- 8. 授权：SQL Editor 建的表默认没有给 anon 表权限，不补会报 permission denied
+grant select, insert, update, delete on public.families to anon, authenticated;
+grant select, insert, update, delete on public.bill_views to anon, authenticated;
+grant usage, select on sequence public.families_id_seq to anon, authenticated;
+grant usage, select on sequence public.bill_views_id_seq to anon, authenticated;
+
+-- 9. 自检：families 至少 1 行、family_id 为空的用户/账单都为 0、RLS 为 false
 select (select count(*) from families) as families,
        (select count(*) from users where family_id is null) as users_without_family,
-       (select count(*) from bills where family_id is null) as bills_without_family;
+       (select count(*) from bills where family_id is null) as bills_without_family,
+       (select relrowsecurity from pg_class where oid = 'public.families'::regclass) as families_rls,
+       (select relrowsecurity from pg_class where oid = 'public.bill_views'::regclass) as bill_views_rls;
